@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🩺 Patient Checkup | MedPulse AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="hospital-topbar">
+        <span>🏥 MedPulse General &amp; Triage Center</span>
+        <span>👨‍⚕️ Clinical &amp; Voice Checkup</span>
+    </div>
+    <nav class="navbar">
+        <a href="index.html" class="brand">
+            <span class="brand-cross"></span>
+            <span>MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links">
+                <li><a href="index.html">🏠 Home</a></li>
+                <li><a href="dashboard.html">📊 Dashboard</a></li>
+                <li><a href="symptoms.html" class="active">🩺 Checkup</a></li>
+                <li><a href="results.html">💊 Slip</a></li>
+                <li><a href="reports.html">📋 Reports</a></li>
+                <li><a href="patient.html">👤 Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container" id="symptoms-view">
+        <div class="page-header">
+            <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem;">
+                <div>
+                    <span class="card-tag">🩺 Clinical Checkup</span>
+                    <h2>👨‍⚕️ Guided Patient Checkup</h2>
+                    <p>1️⃣ Patient Info → 2️⃣ Symptoms &amp; Voice → 3️⃣ Suggested Medicine</p>
+                </div>
+                <div class="hero-actions" style="justify-content:flex-start;">
+                    <button type="button" class="voice-btn" id="voice-command-btn" data-default-label="🎙️ Voice Select">🎙️ Voice Select</button>
+                    <button type="button" class="voice-btn" id="voice-dictate-btn" data-default-label="🎤 Voice Extra Notes">🎤 Voice Extra Notes</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="connected-stepper" aria-label="Checkup steps">
+            <button type="button" class="step-node active" id="step-dot-1" title="Step 1: Patient Info">1</button>
+            <div class="step-connector" id="step-line-1"></div>
+            <button type="button" class="step-node" id="step-dot-2" title="Step 2: Symptoms & Report">2</button>
+            <div class="step-connector" id="step-line-2"></div>
+            <button type="button" class="step-node" id="step-dot-3" title="Step 3: Suggested Medicine">3</button>
+        </div>
+
+        <div id="flow-alert" aria-live="polite"></div>
+
+        <!-- Step 1: Patient Info -->
+        <section id="step-panel-1" class="form-panel">
+            <span class="card-tag">👤 Step 1 of 3</span>
+            <h3 style="font-size:1.25rem; margin-bottom:1rem;">👤 Patient Details</h3>
+
+            <div class="grid-2">
+                <div class="form-group">
+                    <label for="patient-name">👤 Patient Full Name *</label>
+                    <input type="text" id="patient-name" class="form-control" placeholder="Enter your full name" required>
+                </div>
+                <div class="form-group">
+                    <label for="patient-age">🎂 Age (Years) *</label>
+                    <input type="number" id="patient-age" class="form-control" min="0" max="120" placeholder="Enter age in years" required>
+                    <div class="helper-text">Age Group: <strong id="age-group-label" style="color:var(--hospital-teal-bright);">Adult</strong></div>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="form-group">
+                    <label for="patient-gender">⚧ Gender</label>
+                    <select id="patient-gender" class="form-control">
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                    </select>
+                </div>
+                <div class="form-group" id="pregnancy-field-wrap" style="display:none;">
+                    <label for="pregnancy-status">🤰 Pregnancy Status</label>
+                    <select id="pregnancy-status" class="form-control">
+                        <option value="Not Pregnant">Not Pregnant</option>
+                        <option value="Pregnant (1st Trimester)">Pregnant (1st Trimester)</option>
+                        <option value="Pregnant (2nd Trimester)">Pregnant (2nd Trimester)</option>
+                        <option value="Pregnant (3rd Trimester)">Pregnant (3rd Trimester)</option>
+                        <option value="Possibly Pregnant">Possibly Pregnant</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="medical-history">📝 Past History / Allergies</label>
+                <textarea id="medical-history" class="form-control" placeholder="Enter allergies, past conditions, or current medicines..."></textarea>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end;">
+                <button type="button" class="btn btn-primary" id="to-step-2-btn">Next: Symptoms →</button>
+            </div>
+        </section>
+
+        <!-- Step 2: Symptoms & Report Image -->
+        <section id="step-panel-2" class="form-panel" style="display:none;">
+            <span class="card-tag">🩺 Step 2 of 3</span>
+            <h3 style="font-size:1.25rem; margin-bottom:0.35rem;">🩺 Select Symptoms &amp; Voice</h3>
+            <p class="helper-text" style="margin-bottom:1rem;">🎙️ Bol kar symptom select karein — jo chip mein milega woh select hoga, aur baqi words (jaise "motion") neeche extra box mein aa jayein ge.</p>
+
+            <div class="form-group">
+                <label>🩺 Symptoms</label>
+                <div class="chip-grid" id="symptom-chips"></div>
+            </div>
+
+            <div class="form-group">
+                <label for="extra-symptoms">➕ Extra / Voice Added Symptoms</label>
+                <input type="text" id="extra-symptoms" class="form-control" placeholder="e.g. motion, throat pain, 2 days...">
+            </div>
+
+            <div class="form-group">
+                <label for="report-image-input">📄 Lab Report Image (Optional — JPEG, PNG, WebP)</label>
+                <input type="file" id="report-image-input" class="form-control" accept="image/jpeg,image/png,image/webp">
+                <div id="report-scan-preview" style="margin-top:0.75rem;"></div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.8rem;">
+                <button type="button" class="btn btn-outline" id="back-to-step-1-btn">← Back</button>
+                <button type="button" class="btn btn-primary" id="to-step-3-btn">Next: Suggested Medicine →</button>
+            </div>
+        </section>
+
+        <!-- Step 3: Suggested Medicine -->
+        <section id="step-panel-3" class="form-panel" style="display:none;">
+            <span class="card-tag">💊 Step 3 of 3</span>
+            <h3 style="font-size:1.3rem; margin-bottom:0.35rem;" id="step3-disease-title">💊 Suggested Medicine</h3>
+            <p class="helper-text" id="step3-disease-note" style="margin-bottom:1.1rem;"></p>
+
+            <div class="form-group">
+                <label>🩺 Related Options</label>
+                <div class="grid-2" id="step3-other-diseases"></div>
+            </div>
+
+            <div id="step3-prescription-card"></div>
+
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.8rem; margin-top:1.3rem;">
+                <button type="button" class="btn btn-outline" id="back-to-step-2-btn">← Back</button>
+                <button type="button" class="btn btn-primary" id="save-and-open-slip-btn">💾 Save &amp; View Slip →</button>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

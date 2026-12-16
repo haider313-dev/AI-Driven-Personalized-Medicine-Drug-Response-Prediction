@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reports History | MedPulse AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="brand">
+            <span class="brand-dot"></span>
+            <span>MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="dashboard.html">Dashboard</a></li>
+                <li><a href="symptoms.html">Checkup</a></li>
+                <li><a href="results.html">Prescription Slip</a></li>
+                <li><a href="reports.html" class="active">Reports</a></li>
+                <li><a href="patient.html">Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div class="page-header">
+            <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem;">
+                <div>
+                    <span class="card-tag">Account Archive</span>
+                    <h2>Saved Review Reports</h2>
+                    <p>Review saved clinician-review drafts, suggested assessments, and follow-up flags for your account.</p>
+                </div>
+                <div class="hero-actions" style="justify-content:flex-start;">
+                    <a href="symptoms.html" class="btn btn-primary btn-sm">+ New Checkup</a>
+                    <button type="button" class="btn btn-outline btn-sm" id="clear-reports-btn">Clear Account Reports</button>
+                </div>
+            </div>
+        </div>
+
+        <section class="card">
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Date &amp; Time</th>
+                            <th>Patient</th>
+                            <th>Suggested Assessment</th>
+                            <th>Clinician Draft Note</th>
+                            <th>Duration &amp; Schedule</th>
+                            <th>Investigations</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="reports-tbody">
+                        <tr>
+                            <td colspan="7">Loading reports...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

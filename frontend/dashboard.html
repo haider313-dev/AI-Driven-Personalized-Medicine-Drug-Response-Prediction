@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard | MedPulse AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="brand">
+            <span class="brand-dot"></span>
+            <span>MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="dashboard.html" class="active">Dashboard</a></li>
+                <li><a href="symptoms.html">Checkup</a></li>
+                <li><a href="results.html">Prescription Slip</a></li>
+                <li><a href="reports.html">Reports</a></li>
+                <li><a href="patient.html">Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container" id="dashboard-view">
+        <div class="page-header">
+            <span class="card-tag">Clinical Command Center</span>
+            <h1 id="dashboard-welcome">Welcome</h1>
+            <p id="dashboard-account-subtitle">Loading account overview...</p>
+        </div>
+
+        <!-- KPI Summary Cards -->
+        <section class="grid-3" style="margin-bottom: 1.5rem;">
+            <div class="card">
+                <span class="card-tag">Account Checkups</span>
+                <h3>Total Checkups</h3>
+                <div class="stat-value" id="stat-checkups">0</div>
+                <p class="helper-text">Saved clinician-review sessions</p>
+            </div>
+            <div class="card">
+                <span class="card-tag">Triage Flags</span>
+                <h3>Clinician / Lab Checks</h3>
+                <div class="stat-value accent" id="stat-tests-done">0</div>
+                <p class="helper-text">Cases flagged for further evaluation</p>
+            </div>
+            <div class="card">
+                <span class="card-tag">Draft Slips</span>
+                <h3>Review Slips Generated</h3>
+                <div class="stat-value" id="stat-prescriptions">0</div>
+                <p class="helper-text">Pending licensed physician verification</p>
+            </div>
+        </section>
+
+        <!-- Quick Actions -->
+        <section class="card cta-banner-card" style="margin-top: 0; margin-bottom: 1.8rem;">
+            <div>
+                <span class="card-tag">Quick Workflow</span>
+                <h3>Start a New Patient Checkup or Review Records</h3>
+                <p>Run a 3-step symptom &amp; report intake, inspect clinician-review slips, or manage patient profiles.</p>
+            </div>
+            <div class="hero-actions">
+                <a href="symptoms.html" class="btn btn-primary">+ Start Checkup</a>
+                <a href="reports.html" class="btn btn-outline">View All Reports</a>
+                <a href="patient.html" class="btn btn-outline">Patient Records</a>
+            </div>
+        </section>
+
+        <!-- Recent Checkups Table -->
+        <section class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.5rem;">
+                <div>
+                    <span class="card-tag">Recent Activity</span>
+                    <h3>Recent Checkups &amp; Review Drafts</h3>
+                </div>
+                <a href="results.html" class="btn btn-outline btn-sm">Latest Slip →</a>
+            </div>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Patient</th>
+                            <th>Demographics</th>
+                            <th>Suggested Assessment</th>
+                            <th>Clinician Draft Note</th>
+                            <th>Review Window &amp; Guidance</th>
+                            <th>History / Notes</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dashboard-recent-tbody">
+                        <tr>
+                            <td colspan="7">Loading recent checkups...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

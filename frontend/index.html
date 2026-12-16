@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MedPulse AI | Personalized Medicine & Drug Response</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="brand">
+            <span class="brand-dot"></span>
+            <span>MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links" id="main-nav">
+                <li><a href="index.html" class="active">Home</a></li>
+                <li><a href="dashboard.html">Dashboard</a></li>
+                <li><a href="symptoms.html">Diagnosis</a></li>
+                <li><a href="results.html">Prescription</a></li>
+                <li><a href="reports.html">Reports</a></li>
+                <li><a href="patient.html">Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <section class="hero">
+            <h1>AI-Driven Personalized Medicine & <span>Drug Response</span> Prediction</h1>
+            <p>
+                Structured symptom evaluation, age- and pregnancy-aware safety checks, targeted lab test guidance,
+                and clear medication schedules with past patient history tracking.
+            </p>
+            <div class="hero-actions">
+                <a href="login.html" class="btn btn-primary">Login</a>
+                <a href="signup.html" class="btn btn-outline">Sign Up</a>
+                <a href="symptoms.html" class="btn btn-outline">Start Checkup →</a>
+            </div>
+        </section>
+
+        <!-- Welfare Message Between Four Clean Ruled Lines -->
+        <section style="max-width: 820px; margin: 1.5rem auto 2.5rem; padding: 0.6rem 0;">
+            <hr style="border: 0; border-top: 1px solid var(--border-subtle); margin-bottom: 0.55rem;">
+            <hr style="border: 0; border-top: 1px solid var(--border-accent); margin-bottom: 1.1rem;">
+            <p style="text-align: center; color: var(--text-primary); font-size: 0.98rem; line-height: 1.75; padding: 0 1rem;">
+                <strong>Health &amp; Welfare Message:</strong> Good health begins with timely care, clean water, and responsible use of medicine.
+                Never take leftover or unverified drugs without checking age, allergies, and medical history.
+                Care for yourself and your family with patience, awareness, and timely medical guidance.
+            </p>
+            <hr style="border: 0; border-top: 1px solid var(--border-accent); margin-top: 1.1rem; margin-bottom: 0.55rem;">
+            <hr style="border: 0; border-top: 1px solid var(--border-subtle);">
+        </section>
+
+        <section class="grid-3" style="margin-top: 1rem;">
+            <div class="card card-clickable" onclick="location.href='symptoms.html'">
+                <span class="card-tag">Step 1 • Intake</span>
+                <h3>Patient &amp; History Check</h3>
+                <p>Enter patient details, review prior medical history, scan report images, and select symptoms.</p>
+            </div>
+
+            <div class="card card-clickable" onclick="location.href='results.html'">
+                <span class="card-tag">Step 2 • Care Plan</span>
+                <h3>Condition &amp; Drug Schedule</h3>
+                <p>View likely condition, required tests only when needed, medicine name, days to take, and daily timing.</p>
+            </div>
+
+            <div class="card card-clickable" onclick="location.href='reports.html'">
+                <span class="card-tag">Step 3 • Records</span>
+                <h3>Account-Specific Reports</h3>
+                <p>Every account keeps its own separate patients, history notes, and saved prescription slips.</p>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

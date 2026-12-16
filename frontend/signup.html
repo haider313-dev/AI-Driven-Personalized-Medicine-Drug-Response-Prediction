@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign Up | MedPulse AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="hospital-topbar">
+        <span>MedPulse General &amp; Triage Center</span>
+        <span>Account Registration</span>
+    </div>
+    <nav class="navbar">
+        <a href="index.html" class="brand">
+            <span class="brand-cross"></span>
+            <span>MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="dashboard.html">Dashboard</a></li>
+                <li><a href="symptoms.html">Checkup</a></li>
+                <li><a href="results.html">Slip</a></li>
+                <li><a href="reports.html">Reports</a></li>
+                <li><a href="patient.html">Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div class="auth-wrapper">
+            <div class="form-panel">
+                <span class="card-tag">Create Account</span>
+                <h2 class="auth-title">Sign Up</h2>
+                <p class="helper-text auth-subtitle">Enter your details to receive an email OTP verification code.</p>
+
+                <div id="auth-feedback"></div>
+
+                <form id="signup-form">
+                    <div class="form-group">
+                        <label for="signup-name">Full Name</label>
+                        <input type="text" id="signup-name" class="form-control" placeholder="Enter full name" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="signup-email">Email Address</label>
+                        <input type="email" id="signup-email" class="form-control" placeholder="Enter email address" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="signup-password">Password</label>
+                        <div style="display:flex; gap:0.5rem;">
+                            <input type="password" id="signup-password" class="form-control" placeholder="Create password" required>
+                            <button type="button" class="btn btn-outline btn-sm" id="toggle-signup-pass">Show</button>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="signup-confirm">Confirm Password</label>
+                        <input type="password" id="signup-confirm" class="form-control" placeholder="Confirm password" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary auth-submit-btn" id="signup-submit-btn">Send OTP</button>
+                </form>
+
+                <div id="signup-otp-box" style="display:none; margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border-color, #334155);">
+                    <div class="form-group">
+                        <label for="signup-otp-input">Email Verification OTP</label>
+                        <input type="text" id="signup-otp-input" class="form-control" maxlength="6" placeholder="Enter 6-digit OTP">
+                    </div>
+                    <button type="button" class="btn btn-primary auth-submit-btn" id="verify-signup-otp-btn">Verify OTP &amp; Create Account</button>
+                </div>
+
+                <p class="helper-text" style="margin-top:1rem; text-align:center;">
+                    Already have an account? <a href="login.html">Login</a>
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

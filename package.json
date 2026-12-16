@@ -1,0 +1,16 @@
+{
+  "name": "medpulse-ai",
+  "version": "1.0.0",
+  "description": "AI-Driven Personalized Medicine and Drug Response Prediction System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "csv-parser": "^3.0.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.7"
+  }
+}

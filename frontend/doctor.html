@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🛡️ Admin Panel | MedPulse AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="hospital-topbar">
+        <span>🏥 MedPulse General &amp; Triage Center</span>
+        <span>🛡️ Admin Control Panel</span>
+    </div>
+    <nav class="navbar">
+        <a href="doctor.html" class="brand" id="admin-brand-link">
+            <span class="brand-cross"></span>
+            <span>🩺 MedPulse<span class="brand-accent">AI</span></span>
+        </a>
+        <div class="nav-right">
+            <ul class="nav-links" id="admin-nav-links">
+                <li><a href="index.html">🏠 Home</a></li>
+                <li><a href="dashboard.html">📊 Dashboard</a></li>
+                <li><a href="symptoms.html">🩺 Checkup</a></li>
+                <li><a href="results.html">💊 Slip</a></li>
+                <li><a href="reports.html">📋 Reports</a></li>
+                <li><a href="patient.html">👤 Patients</a></li>
+            </ul>
+            <div id="nav-auth-slot"></div>
+        </div>
+    </nav>
+
+    <main class="container" id="doctor-login-gate" style="display:none;">
+        <div class="auth-wrapper">
+            <div class="form-panel">
+                <span class="card-tag">🔐 Separate Admin Login</span>
+                <h2 class="auth-title">🛡️ Admin Sign In</h2>
+                <p class="helper-text auth-subtitle">Dedicated administrator login portal. Sign in to manage checkups, logs, and feedback.</p>
+
+                <div id="doctor-login-feedback"></div>
+
+                <form id="doctor-panel-login-form">
+                    <div class="form-group">
+                        <label for="doc-login-email">📧 Admin Email Address</label>
+                        <input type="email" id="doc-login-email" class="form-control" placeholder="Enter admin email" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="doc-login-password">🔒 Admin Password</label>
+                        <input type="password" id="doc-login-password" class="form-control" placeholder="Enter admin password" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary auth-submit-btn" id="doc-login-submit-btn">🔓 Sign In to Admin Panel</button>
+                </form>
+            </div>
+        </div>
+    </main>
+
+    <main class="container" id="doctor-view" style="display:none;">
+        <div class="page-header" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:1rem;">
+            <div>
+                <span class="card-tag">🛡️ Admin Mode Active (Locked Until Logout)</span>
+                <h2>🛡️ Clinical Activity, Checkups &amp; Feedback</h2>
+                <p>Use Admin Logout when you want to exit Admin Mode and return to normal pages.</p>
+            </div>
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" id="doc-refresh-btn">🔄 Refresh</button>
+                <button type="button" class="btn btn-outline btn-sm" id="doc-copy-summary-btn">📋 Copy Summary</button>
+                <button type="button" class="btn btn-primary btn-sm" id="doc-export-csv-btn">📥 Export Checkups CSV</button>
+                <button type="button" class="btn btn-primary btn-sm" id="doc-logout-btn">🚪 Admin Logout</button>
+            </div>
+        </div>
+
+        <div id="doc-action-status" style="margin-bottom:1rem;"></div>
+
+        <section class="grid-4" style="margin-bottom: 1.4rem;">
+            <div class="card">
+                <span class="card-tag">👥 Accounts</span>
+                <h3>Total Users</h3>
+                <div class="stat-value" id="doc-stat-users">0</div>
+            </div>
+            <div class="card">
+                <span class="card-tag">👤 Patients</span>
+                <h3>Total Patients</h3>
+                <div class="stat-value accent" id="doc-stat-patients">0</div>
+            </div>
+            <div class="card">
+                <span class="card-tag">🩺 Checkups</span>
+                <h3>Total Checkups</h3>
+                <div class="stat-value" id="doc-stat-reports">0</div>
+            </div>
+            <div class="card">
+                <span class="card-tag">💬 Feedback</span>
+                <h3>Total Feedbacks</h3>
+                <div class="stat-value accent" id="doc-stat-feedbacks">0</div>
+            </div>
+        </section>
+
+        <section class="grid-2" style="margin-bottom: 1.6rem;">
+            <div class="card">
+                <span class="card-tag">📈 Top Symptoms</span>
+                <h3>🔥 Most Reported Symptoms</h3>
+                <div id="doc-top-symptoms" class="helper-text" style="margin-top:0.5rem;">🩺 No symptom data yet.</div>
+            </div>
+            <div class="card">
+                <span class="card-tag">💊 Top Medicines</span>
+                <h3>💉 Most Recommended Medicines</h3>
+                <div id="doc-top-medicines" class="helper-text" style="margin-top:0.5rem;">💊 No medicine data yet.</div>
+            </div>
+        </section>
+
+        <section class="card" style="margin-bottom: 1.6rem;">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.8rem; margin-bottom:0.8rem;">
+                <div>
+                    <span class="card-tag">🩺 Checkup &amp; Medication Records</span>
+                    <h3>💊 Patient Symptoms &amp; Medicine to Take</h3>
+                </div>
+                <input type="text" id="doc-report-search" class="form-control" style="max-width:320px;" placeholder="🔍 Search email, patient, symptom, medicine...">
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>📧 Account Email</th>
+                            <th>👤 Patient Name</th>
+                            <th>🩺 Symptoms Provided</th>
+                            <th>💊 Medicine to Take</th>
+                            <th>🕒 Schedule / Duration</th>
+                            <th>🗑️ Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="doc-reports-tbody">
+                        <tr><td colspan="6">⏳ Loading checkup records...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card" style="margin-bottom: 1.6rem;">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.8rem; margin-bottom:0.8rem;">
+                <div>
+                    <span class="card-tag">🔐 Authentication Logs</span>
+                    <h3>🔑 Login Activity</h3>
+                </div>
+                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                    <input type="text" id="doc-login-search" class="form-control" style="max-width:240px;" placeholder="🔍 Search user or status...">
+                    <button type="button" class="btn btn-outline btn-sm" id="doc-clear-logs-btn">🧹 Clear Logs</button>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>👤 Name</th>
+                            <th>📧 Email</th>
+                            <th>🏷️ Role</th>
+                            <th>📌 Status</th>
+                            <th>🕒 Timestamp</th>
+                        </tr>
+                    </thead>
+                    <tbody id="doc-logins-tbody">
+                        <tr><td colspan="5">⏳ Loading login logs...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.8rem; margin-bottom:0.8rem;">
+                <div>
+                    <span class="card-tag">💬 User Responses</span>
+                    <h3>💌 Submitted Feedback</h3>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="doc-clear-fb-btn">🧹 Clear Feedback</button>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>👤 User</th>
+                            <th>📧 Email</th>
+                            <th>💬 Feedback</th>
+                            <th>🕒 Timestamp</th>
+                        </tr>
+                    </thead>
+                    <tbody id="doc-feedbacks-tbody">
+                        <tr><td colspan="4">⏳ Loading feedback records...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
