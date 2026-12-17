@@ -20,16 +20,31 @@ const frontendDir = path.join(__dirname, 'frontend');
 const DOCTOR_EMAIL = 'shahbazhaider@gmail.com';
 const DOCTOR_PASSWORD = '128';
 
+mongoose.set('bufferCommands', false);
+
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '1.5mb' }));
 app.use(attachSession);
 app.use(express.static(frontendDir));
 
+// ---------------- LOCAL FALLBACK STORE (WHEN DB IS OFFLINE) ----------------
+const localStore = {
+    users: [],
+    patients: [],
+    predictions: [],
+    loginLogs: [],
+    feedbacks: []
+};
+
+function isDbReady() {
+    return mongoose.connection.readyState === 1;
+}
+
 // ---------------- MONGODB CONNECTION ----------------
 async function connectMongoDB() {
     const uri = process.env.MONGO_URI || process.env.MONGODB_URI || process.env.MONGO_URL;
     if (!uri) {
-        console.warn('MONGO_URI is not set; skipping MongoDB connection.');
+        console.warn('MONGO_URI is not set; skipping MongoDB connection (running in local memory mode).');
         return;
     }
     try {
@@ -137,7 +152,22 @@ function toPublicUser(userDoc) {
     };
 }
 
+function ensureLocalAdminSeeded() {
+    const existing = localStore.users.find((u) => u.email === DOCTOR_EMAIL);
+    if (!existing) {
+        localStore.users.push({
+            id: `USR-${Date.now()}-ADMIN`,
+            name: 'Shahbaz Haider',
+            email: DOCTOR_EMAIL,
+            passwordHash: hashPassword(DOCTOR_PASSWORD),
+            createdAt: new Date().toISOString()
+        });
+    }
+}
+
 async function ensureAdminSeeded() {
+    ensureLocalAdminSeeded();
+    if (!isDbReady()) return;
     const existing = await UserModel.findOne({ email: DOCTOR_EMAIL });
     if (!existing) {
         await UserModel.create({
@@ -150,12 +180,34 @@ async function ensureAdminSeeded() {
     }
 }
 
+async function findUserById(userId) {
+    if (isDbReady()) {
+        return await UserModel.findOne({ id: userId });
+    }
+    return localStore.users.find((u) => u.id === userId) || null;
+}
+
+async function findUserByEmail(email) {
+    if (isDbReady()) {
+        return await UserModel.findOne({ email });
+    }
+    return localStore.users.find((u) => u.email === email) || null;
+}
+
+async function createUserRecord(doc) {
+    if (isDbReady()) {
+        return await UserModel.create(doc);
+    }
+    localStore.users.push(doc);
+    return doc;
+}
+
 async function requireDoctor(req, res, next) {
     try {
         if (!req.sessionUser || !req.sessionUser.id) {
             return res.status(401).json({ message: 'Authentication required.' });
         }
-        const found = await UserModel.findOne({ id: req.sessionUser.id });
+        const found = await findUserById(req.sessionUser.id);
         if (!found || !isAdminUser(found)) {
             return res.status(403).json({ message: 'Administrator access required.' });
         }
@@ -167,17 +219,23 @@ async function requireDoctor(req, res, next) {
 }
 
 async function recordLoginEvent(user, status) {
+    const logDoc = {
+        id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        userName: user ? user.name : 'Unknown',
+        email: user ? user.email : 'unknown',
+        role: user ? (isAdminUser(user) ? 'admin' : 'user') : 'guest',
+        status,
+        loggedAt: new Date().toISOString()
+    };
     try {
-        await LoginLogModel.create({
-            id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            userName: user ? user.name : 'Unknown',
-            email: user ? user.email : 'unknown',
-            role: user ? (isAdminUser(user) ? 'admin' : 'user') : 'guest',
-            status,
-            loggedAt: new Date().toISOString()
-        });
+        if (isDbReady()) {
+            await LoginLogModel.create(logDoc);
+        } else {
+            localStore.loginLogs.unshift(logDoc);
+        }
     } catch (err) {
         console.error('Login log save error:', err.message);
+        localStore.loginLogs.unshift(logDoc);
     }
 }
 
@@ -201,7 +259,7 @@ app.get('/api/auth/me', async (req, res) => {
         if (!req.sessionUser) {
             return res.status(401).json({ authenticated: false, user: null });
         }
-        const found = await UserModel.findOne({ id: req.sessionUser.id });
+        const found = await findUserById(req.sessionUser.id);
         if (!found) {
             return res.status(401).json({ authenticated: false, user: null });
         }
@@ -231,12 +289,12 @@ app.post('/api/auth/signup', async (req, res) => {
             return res.status(409).json({ message: 'This email address is reserved for Admin login.' });
         }
 
-        const existing = await UserModel.findOne({ email: cleanEmail });
+        const existing = await findUserByEmail(cleanEmail);
         if (existing) {
             return res.status(409).json({ message: 'An account with this email already exists.' });
         }
 
-        const created = await UserModel.create({
+        const created = await createUserRecord({
             id: `USR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             name: cleanName,
             email: cleanEmail,
@@ -278,7 +336,7 @@ app.post('/api/auth/login', async (req, res) => {
             return res.status(403).json({ message: 'Please use the Admin Login page for administrator access.' });
         }
 
-        const user = await UserModel.findOne({ email: cleanEmail });
+        const user = await findUserByEmail(cleanEmail);
         if (!user || !verifyPassword(password, user.passwordHash)) {
             return res.status(401).json({ message: 'Invalid email or password.' });
         }
@@ -314,7 +372,11 @@ app.post('/api/auth/admin-login', async (req, res) => {
             return res.status(401).json({ message: 'Invalid admin credentials.' });
         }
 
-        const adminUser = await UserModel.findOne({ email: DOCTOR_EMAIL });
+        let adminUser = await findUserByEmail(DOCTOR_EMAIL);
+        if (!adminUser) {
+            await ensureAdminSeeded();
+            adminUser = await findUserByEmail(DOCTOR_EMAIL);
+        }
         if (!adminUser) {
             return res.status(404).json({ message: 'Admin account not found.' });
         }
@@ -345,8 +407,13 @@ app.post('/api/auth/logout', (req, res) => {
 app.get('/api/records', requireSession, async (req, res) => {
     try {
         const uid = req.sessionUser.id;
-        const patients = await PatientModel.find({ userId: uid }).sort({ _id: -1 }).limit(50).lean();
-        const reports = await PredictionModel.find({ userId: uid }).sort({ _id: -1 }).limit(100).lean();
+        if (isDbReady()) {
+            const patients = await PatientModel.find({ userId: uid }).sort({ _id: -1 }).limit(50).lean();
+            const reports = await PredictionModel.find({ userId: uid }).sort({ _id: -1 }).limit(100).lean();
+            return res.json({ patients, reports });
+        }
+        const patients = localStore.patients.filter((p) => p.userId === uid).slice(0, 50);
+        const reports = localStore.predictions.filter((r) => r.userId === uid).slice(0, 100);
         return res.json({ patients, reports });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -358,9 +425,14 @@ app.post('/api/predict', requireSession, async (req, res) => {
         const uid = req.sessionUser.id;
         const body = req.body || {};
 
-        const matchedPatient = body.patientId
-            ? await PatientModel.findOne({ userId: uid, id: body.patientId }).lean()
-            : null;
+        let matchedPatient = null;
+        if (body.patientId) {
+            if (isDbReady()) {
+                matchedPatient = await PatientModel.findOne({ userId: uid, id: body.patientId }).lean();
+            } else {
+                matchedPatient = localStore.patients.find((p) => p.userId === uid && p.id === body.patientId) || null;
+            }
+        }
 
         const patientId = matchedPatient
             ? matchedPatient.id
@@ -402,11 +474,20 @@ app.post('/api/predict', requireSession, async (req, res) => {
             updatedAt: new Date().toISOString()
         };
 
-        await PatientModel.findOneAndUpdate(
-            { userId: uid, id: patientId },
-            { $set: patientPayload },
-            { upsert: true, new: true }
-        );
+        if (isDbReady()) {
+            await PatientModel.findOneAndUpdate(
+                { userId: uid, id: patientId },
+                { $set: patientPayload },
+                { upsert: true, new: true }
+            );
+        } else {
+            const idx = localStore.patients.findIndex((p) => p.userId === uid && p.id === patientId);
+            if (idx >= 0) {
+                localStore.patients[idx] = patientPayload;
+            } else {
+                localStore.patients.unshift(patientPayload);
+            }
+        }
 
         const predictionPayload = {
             id: `PRD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -430,11 +511,18 @@ app.post('/api/predict', requireSession, async (req, res) => {
             createdAt: new Date().toISOString()
         };
 
-        const savedPrediction = await PredictionModel.create(predictionPayload);
+        if (isDbReady()) {
+            const savedPrediction = await PredictionModel.create(predictionPayload);
+            return res.status(201).json({
+                patient: patientPayload,
+                prediction: savedPrediction.toObject()
+            });
+        }
 
+        localStore.predictions.unshift(predictionPayload);
         return res.status(201).json({
             patient: patientPayload,
-            prediction: savedPrediction.toObject()
+            prediction: predictionPayload
         });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -444,7 +532,11 @@ app.post('/api/predict', requireSession, async (req, res) => {
 app.delete('/api/records', requireSession, async (req, res) => {
     try {
         const uid = req.sessionUser.id;
-        await PredictionModel.deleteMany({ userId: uid });
+        if (isDbReady()) {
+            await PredictionModel.deleteMany({ userId: uid });
+        } else {
+            localStore.predictions = localStore.predictions.filter((r) => r.userId !== uid);
+        }
         return res.json({ message: 'Reports cleared for your account.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -460,16 +552,22 @@ app.post('/api/feedback', requireSession, async (req, res) => {
             return res.status(400).json({ message: 'Please enter feedback text.' });
         }
 
-        const item = await FeedbackModel.create({
+        const item = {
             id: `FB-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             userName: req.sessionUser.name || 'User',
             userEmail: req.sessionUser.email || '',
             patientName: String(patientName || '').trim(),
             message: cleanMsg,
             createdAt: new Date().toISOString()
-        });
+        };
 
-        return res.status(201).json({ feedback: item.toObject() });
+        if (isDbReady()) {
+            const created = await FeedbackModel.create(item);
+            return res.status(201).json({ feedback: created.toObject() });
+        }
+
+        localStore.feedbacks.unshift(item);
+        return res.status(201).json({ feedback: item });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -478,17 +576,42 @@ app.post('/api/feedback', requireSession, async (req, res) => {
 // ---------------- DOCTOR / ADMIN ROUTES ----------------
 app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
     try {
-        const [usersList, patientsList, reportsList, logsList, feedbacksList] = await Promise.all([
-            UserModel.find().lean(),
-            PatientModel.find().lean(),
-            PredictionModel.find().sort({ _id: -1 }).lean(),
-            LoginLogModel.find().sort({ _id: -1 }).limit(200).lean(),
-            FeedbackModel.find().sort({ _id: -1 }).limit(200).lean()
-        ]);
+        if (isDbReady()) {
+            const [usersList, patientsList, reportsList, logsList, feedbacksList] = await Promise.all([
+                UserModel.find().lean(),
+                PatientModel.find().lean(),
+                PredictionModel.find().sort({ _id: -1 }).lean(),
+                LoginLogModel.find().sort({ _id: -1 }).limit(200).lean(),
+                FeedbackModel.find().sort({ _id: -1 }).limit(200).lean()
+            ]);
 
-        const userMap = new Map(usersList.map((u) => [u.id, u]));
+            const userMap = new Map(usersList.map((u) => [u.id, u]));
 
-        const allReports = reportsList.map((rep) => {
+            const allReports = reportsList.map((rep) => {
+                const owner = userMap.get(rep.userId);
+                return {
+                    ...rep,
+                    _ownerId: rep.userId,
+                    _ownerEmail: owner ? owner.email : rep.ownerEmail || 'unknown',
+                    _ownerName: owner ? owner.name : rep.ownerName || 'User'
+                };
+            });
+
+            return res.json({
+                stats: {
+                    totalUsers: usersList.length,
+                    totalPatients: patientsList.length,
+                    totalReports: allReports.length,
+                    totalFeedbacks: feedbacksList.length
+                },
+                loginLogs: logsList,
+                reports: allReports,
+                feedbacks: feedbacksList
+            });
+        }
+
+        const userMap = new Map(localStore.users.map((u) => [u.id, u]));
+        const allReports = localStore.predictions.map((rep) => {
             const owner = userMap.get(rep.userId);
             return {
                 ...rep,
@@ -500,14 +623,14 @@ app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
 
         return res.json({
             stats: {
-                totalUsers: usersList.length,
-                totalPatients: patientsList.length,
+                totalUsers: localStore.users.length,
+                totalPatients: localStore.patients.length,
                 totalReports: allReports.length,
-                totalFeedbacks: feedbacksList.length
+                totalFeedbacks: localStore.feedbacks.length
             },
-            loginLogs: logsList,
+            loginLogs: localStore.loginLogs.slice(0, 200),
             reports: allReports,
-            feedbacks: feedbacksList
+            feedbacks: localStore.feedbacks.slice(0, 200)
         });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -516,7 +639,11 @@ app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/logs', requireDoctor, async (req, res) => {
     try {
-        await LoginLogModel.deleteMany({});
+        if (isDbReady()) {
+            await LoginLogModel.deleteMany({});
+        } else {
+            localStore.loginLogs = [];
+        }
         return res.json({ message: 'Login logs cleared.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -525,7 +652,11 @@ app.delete('/api/doctor/logs', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/feedbacks', requireDoctor, async (req, res) => {
     try {
-        await FeedbackModel.deleteMany({});
+        if (isDbReady()) {
+            await FeedbackModel.deleteMany({});
+        } else {
+            localStore.feedbacks = [];
+        }
         return res.json({ message: 'Feedbacks cleared.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -534,7 +665,11 @@ app.delete('/api/doctor/feedbacks', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/reports/:id', requireDoctor, async (req, res) => {
     try {
-        await PredictionModel.deleteOne({ id: req.params.id });
+        if (isDbReady()) {
+            await PredictionModel.deleteOne({ id: req.params.id });
+        } else {
+            localStore.predictions = localStore.predictions.filter((r) => r.id !== req.params.id);
+        }
         return res.json({ message: 'Checkup record deleted.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -547,8 +682,9 @@ app.get('*', (req, res) => {
 });
 
 async function startServer() {
+    ensureLocalAdminSeeded();
     await connectMongoDB();
-    if (mongoose.connection.readyState === 1) {
+    if (isDbReady()) {
         await ensureAdminSeeded();
     }
     app.listen(PORT, () => {
