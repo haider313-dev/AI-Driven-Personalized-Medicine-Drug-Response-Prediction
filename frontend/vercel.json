@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://Ai-driven-personalized-medicine-drug-response-pr-production.up.railway.app/api/$1"
+    }
+  ]
+}
