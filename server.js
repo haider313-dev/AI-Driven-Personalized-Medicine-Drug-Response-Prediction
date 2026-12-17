@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const crypto = require('crypto');
 require('dotenv').config();
 
 const {
@@ -33,9 +32,6 @@ const predictionsByUserId = {};
 const loginLogs = [];
 const feedbacks = [];
 const loginAttempts = new Map();
-
-const pendingSignupOtp = new Map();
-const pendingResetOtp = new Map();
 
 (function seedAdmin() {
     const existing = users.find((u) => u.email === DOCTOR_EMAIL);
@@ -98,44 +94,6 @@ function checkRateLimit(ipKey) {
     return entry.count <= maxAttempts;
 }
 
-function generateSixDigitOtp() {
-    return String(crypto.randomInt(100000, 999999));
-}
-
-async function sendOtpToEmail(toEmail, otp, purposeLabel) {
-    const host = process.env.SMTP_HOST;
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-    const port = Number(process.env.SMTP_PORT || 587);
-
-    if (!host || !user || !pass) {
-        throw new Error('SMTP is not configured in .env. Add SMTP_HOST, SMTP_USER, and SMTP_PASS.');
-    }
-
-    const nodemailer = require('nodemailer');
-    const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass }
-    });
-
-    await transporter.sendMail({
-        from: process.env.SMTP_FROM || user,
-        to: toEmail,
-        subject: `MedPulse AI - ${purposeLabel} Verification Code`,
-        text: `Hello,\n\nYour ${purposeLabel} verification OTP code is: ${otp}\n\nThis code is valid for 10 minutes. If you did not request this, please ignore this email.\n\nMedPulse AI`,
-        html: `
-            <div style="font-family: Arial, sans-serif; line-height: 1.5;">
-                <h3>MedPulse AI Verification</h3>
-                <p>Your <strong>${purposeLabel}</strong> OTP code is:</p>
-                <p style="font-size: 22px; font-weight: bold; letter-spacing: 3px;">${otp}</p>
-                <p>This code expires in 10 minutes.</p>
-            </div>
-        `
-    });
-}
-
 app.get('/api/auth/me', (req, res) => {
     if (!req.sessionUser) {
         return res.status(401).json({ authenticated: false, user: null });
@@ -147,7 +105,8 @@ app.get('/api/auth/me', (req, res) => {
     return res.json({ authenticated: true, user: serializeUserWithRole(found) });
 });
 
-app.post('/api/auth/signup', async (req, res) => {
+// Direct Signup without OTP
+app.post('/api/auth/signup', (req, res) => {
     const { name, email, password } = req.body || {};
     if (!name || String(name).trim().length < 2) {
         return res.status(400).json({ message: 'Valid name is required.' });
@@ -169,63 +128,14 @@ app.post('/api/auth/signup', async (req, res) => {
         return res.status(409).json({ message: 'An account with this email already exists.' });
     }
 
-    const otp = generateSixDigitOtp();
-    pendingSignupOtp.set(cleanEmail, {
-        name: cleanName,
-        email: cleanEmail,
-        password: String(password),
-        otp,
-        expiresAt: Date.now() + 10 * 60 * 1000
-    });
-
-    try {
-        await sendOtpToEmail(cleanEmail, otp, 'Signup');
-        return res.status(200).json({
-            otpRequired: true,
-            email: cleanEmail,
-            message: 'OTP sent to your Gmail inbox. Check Gmail and enter the 6-digit code.'
-        });
-    } catch (err) {
-        pendingSignupOtp.delete(cleanEmail);
-        console.error('Signup OTP error:', err);
-        return res.status(500).json({
-            message: `Could not send email OTP: ${err.message}`
-        });
-    }
-});
-
-app.post('/api/auth/signup/verify-otp', (req, res) => {
-    const { email, otp } = req.body || {};
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanOtp = String(otp || '').trim();
-
-    const pending = pendingSignupOtp.get(cleanEmail);
-    if (!pending) {
-        return res.status(400).json({ message: 'No pending OTP request found. Please sign up again.' });
-    }
-    if (Date.now() > pending.expiresAt) {
-        pendingSignupOtp.delete(cleanEmail);
-        return res.status(400).json({ message: 'OTP expired. Please request a new OTP.' });
-    }
-    if (pending.otp !== cleanOtp) {
-        return res.status(400).json({ message: 'Invalid OTP code.' });
-    }
-
-    if (users.some((u) => u.email === cleanEmail)) {
-        pendingSignupOtp.delete(cleanEmail);
-        return res.status(409).json({ message: 'An account with this email already exists.' });
-    }
-
-    pendingSignupOtp.delete(cleanEmail);
-
-    const user = new User({ name: pending.name, email: cleanEmail });
-    user.setPassword(pending.password);
+    const user = new User({ name: cleanName, email: cleanEmail });
+    user.setPassword(String(password));
     users.push(user);
     patientsByUserId[user.id] = [];
     predictionsByUserId[user.id] = [];
 
     const safeUser = serializeUserWithRole(user);
-    recordLoginEvent(safeUser, 'Verified OTP & Logged In');
+    recordLoginEvent(safeUser, 'Signed Up & Logged In');
 
     const token = createSessionToken({
         id: safeUser.id,
@@ -235,7 +145,10 @@ app.post('/api/auth/signup/verify-otp', (req, res) => {
     });
     setSessionCookie(res, token);
 
-    return res.status(201).json({ user: safeUser });
+    return res.status(201).json({
+        user: safeUser,
+        message: 'Account created successfully.'
+    });
 });
 
 // Separate User Login (Rejects Admin account here so user & admin login stay distinct)
@@ -307,79 +220,25 @@ app.post('/api/auth/admin-login', (req, res) => {
     return res.json({ user: safeUser });
 });
 
-app.post('/api/auth/forgot-password/send-otp', async (req, res) => {
-    const { email } = req.body || {};
-    const cleanEmail = String(email || '').trim().toLowerCase();
-
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-        return res.status(400).json({ message: 'Please enter a valid email address.' });
-    }
-
-    const user = users.find((u) => u.email === cleanEmail);
-    if (!user) {
-        return res.status(404).json({ message: 'No account found with this email.' });
-    }
-
-    const otp = generateSixDigitOtp();
-    pendingResetOtp.set(cleanEmail, {
-        email: cleanEmail,
-        otp,
-        expiresAt: Date.now() + 10 * 60 * 1000
-    });
-
-    try {
-        await sendOtpToEmail(cleanEmail, otp, 'Password Reset');
-        return res.status(200).json({
-            otpRequired: true,
-            email: cleanEmail,
-            message: 'OTP sent to your Gmail inbox. Check Gmail and enter the code.'
-        });
-    } catch (err) {
-        pendingResetOtp.delete(cleanEmail);
-        console.error('Reset OTP error:', err);
-        return res.status(500).json({
-            message: `Could not send email OTP: ${err.message}`
-        });
-    }
-});
-
+// Direct Password Reset without OTP
 app.post('/api/auth/reset-password', (req, res) => {
-    const { email, otp, newPassword } = req.body || {};
+    const { email, newPassword } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanOtp = String(otp || '').trim();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
         return res.status(400).json({ message: 'Please enter a valid email address.' });
-    }
-    if (!cleanOtp) {
-        return res.status(400).json({ message: 'Please enter the OTP sent to your email.' });
     }
     if (!newPassword || String(newPassword).length < 3) {
         return res.status(400).json({ message: 'New password must be at least 3 characters.' });
     }
 
-    const pending = pendingResetOtp.get(cleanEmail);
-    if (!pending) {
-        return res.status(400).json({ message: 'Please request an OTP first.' });
-    }
-    if (Date.now() > pending.expiresAt) {
-        pendingResetOtp.delete(cleanEmail);
-        return res.status(400).json({ message: 'OTP expired. Request a new OTP.' });
-    }
-    if (pending.otp !== cleanOtp) {
-        return res.status(400).json({ message: 'Invalid OTP code.' });
-    }
-
     const user = users.find((u) => u.email === cleanEmail);
     if (!user) {
-        pendingResetOtp.delete(cleanEmail);
         return res.status(404).json({ message: 'No account found with this email.' });
     }
 
     user.setPassword(String(newPassword));
-    pendingResetOtp.delete(cleanEmail);
-
-    return res.json({ message: 'OTP verified. Password updated successfully.' });
+    return res.json({ message: 'Password updated successfully.' });
 });
 
 app.post('/api/auth/logout', (req, res) => {
