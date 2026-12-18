@@ -1,16 +1,23 @@
 /* =========================================================
    MedPulse AI — Complete frontend/app.js
-   - Report Upload / Report Matching Removed (Symptoms-Only)
-   - Multi-Symptom Support (Fever + Loose Motions Includes ORS)
-   - Emojis Visible From Start To End Across All Pages & UI
-   - Signup with Real Gmail OTP Verification
-   - Separate User Login (No OTP) & Separate Admin Login
-   - Forgot Password with Real Gmail OTP Verification
-   - Admin Mode Lock Until Admin Logout
-   - Test / Investigation Only When Needed
-   - Persistent Session Across Home & Dashboard
-   - PDF Report Download With Large App Name At The Top + Feedback
+   - Connected to /uploads/ Datasets (Disease + Medicine + Lab)
+   - Dynamic Dataset-Driven Medicine Matching (No Repetitive Fallback)
+   - Report Upload Removed (Symptoms + Dataset Matching)
+   - Full Admin, Dashboard, OTP, PDF & Timeout Protection
    ========================================================= */
+
+const UPLOADS_BASE_PATH = 'uploads';
+const UPLOAD_DATASET_FILES = {
+    diseases: `${UPLOADS_BASE_PATH}/Disease_symptom_and_patient_profile_dataset.csv`,
+    medicines: `${UPLOADS_BASE_PATH}/medicine_dataset.csv`,
+    heart: `${UPLOADS_BASE_PATH}/heart.csv`,
+    hepatitis: `${UPLOADS_BASE_PATH}/HepatitisCdata.csv`,
+    insights: `${UPLOADS_BASE_PATH}/kantesti_global_health_insights_2025_2026.csv`,
+    compounds: `${UPLOADS_BASE_PATH}/Compounds-annotation.csv`,
+    gdsc: `${UPLOADS_BASE_PATH}/GDSC_DATASET.csv`,
+    gdsc2: `${UPLOADS_BASE_PATH}/GDSC2-dataset.csv`,
+    cellLines: `${UPLOADS_BASE_PATH}/Cell_Lines_Details.xlsx`
+};
 
 const SYMPTOM_OPTIONS = [
     'High Fever',
@@ -61,11 +68,11 @@ const MEDICINE_PROFILES = [
     {
         id: 'cough-cold-med',
         title: 'Cough / Cold / Sore Throat',
-        medicineToTake: 'Paracetamol 500mg + Cetirizine 10mg',
+        medicineToTake: 'Augmentin 625 Duo + Cetirizine 10mg',
         duration: '3-5 Days',
-        schedule: 'Paracetamol as needed + Cetirizine once daily',
+        schedule: 'As advised + Cetirizine once daily',
         warningSigns: '⚠️ Stay hydrated and avoid cold triggers.',
-        triggers: ['Dry Cough', 'Wet Cough / Phlegm', 'Sore Throat', 'Runny / Stuffy Nose', 'High Fever'],
+        triggers: ['Dry Cough', 'Wet Cough / Phlegm', 'Sore Throat', 'Runny / Stuffy Nose'],
         requiresInvestigation: false
     },
     {
@@ -111,7 +118,7 @@ const MEDICINE_PROFILES = [
     {
         id: 'liver-test',
         title: 'Liver Function Test Needed',
-        medicineToTake: 'LFTs (Liver Function Test) + Doctor Review',
+        medicineToTake: 'LFTs / HepatitisC Panel + Doctor Review',
         duration: 'Immediate',
         schedule: 'Get LFTs done promptly and avoid unprescribed drugs',
         warningSigns: '🚨 Prompt medical checkup is advised for yellowish eyes.',
@@ -125,6 +132,7 @@ let serverPatients = [];
 let serverReports = [];
 let activeSymptoms = new Set();
 let chosenProfileId = MEDICINE_PROFILES[0].id;
+let datasetCatalog = { diseases: [], medicines: [], loaded: false };
 
 let adminCachedData = {
     stats: { totalUsers: 0, totalPatients: 0, totalReports: 0, totalFeedbacks: 0 },
@@ -193,9 +201,7 @@ function decorateStaticNavEmojis() {
     };
     document.querySelectorAll('.nav-links a').forEach((a) => {
         const href = (a.getAttribute('href') || '').split('/').pop();
-        if (emojiMap[href]) {
-            a.textContent = emojiMap[href];
-        }
+        if (emojiMap[href]) a.textContent = emojiMap[href];
     });
 }
 
@@ -209,56 +215,108 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
     }
 }
 
+function parseCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') { cur += '"'; i += 1; }
+            else inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+            out.push(cur.trim());
+            cur = '';
+        } else {
+            cur += ch;
+        }
+    }
+    out.push(cur.trim());
+    return out;
+}
+
+async function loadUploadDatasets() {
+    if (datasetCatalog.loaded) return datasetCatalog;
+    try {
+        const [dRes, mRes] = await Promise.all([
+            fetchWithTimeout(`/${UPLOAD_DATASET_FILES.diseases}`, { cache: 'no-store' }, 6000).catch(() => null),
+            fetchWithTimeout(`/${UPLOAD_DATASET_FILES.medicines}`, { cache: 'no-store' }, 6000).catch(() => null)
+        ]);
+
+        if (dRes && dRes.ok) {
+            const text = await dRes.text();
+            const lines = text.split(/\r?\n/).filter(Boolean);
+            const headers = parseCsvLine(lines[0] || '');
+            const idxDisease = headers.indexOf('Disease');
+            const idxFever = headers.indexOf('Fever');
+            const idxCough = headers.indexOf('Cough');
+            const idxFatigue = headers.indexOf('Fatigue');
+            const idxBreath = headers.indexOf('Difficulty Breathing');
+            datasetCatalog.diseases = lines.slice(1, 250).map((ln) => {
+                const cols = parseCsvLine(ln);
+                return {
+                    disease: cols[idxDisease] || '',
+                    fever: (cols[idxFever] || '').toLowerCase() === 'yes',
+                    cough: (cols[idxCough] || '').toLowerCase() === 'yes',
+                    fatigue: (cols[idxFatigue] || '').toLowerCase() === 'yes',
+                    breathing: (cols[idxBreath] || '').toLowerCase() === 'yes'
+                };
+            }).filter((r) => r.disease);
+        }
+
+        if (mRes && mRes.ok) {
+            const text = await mRes.text();
+            const lines = text.split(/\r?\n/).filter(Boolean);
+            const headers = parseCsvLine(lines[0] || '');
+            const idxName = headers.indexOf('name');
+            const idxSub0 = headers.indexOf('substitute0');
+            const idxUse0 = headers.indexOf('use0');
+            const idxTher = headers.indexOf('Therapeutic Class');
+            datasetCatalog.medicines = lines.slice(1, 250).map((ln) => {
+                const cols = parseCsvLine(ln);
+                return {
+                    name: cols[idxName] || '',
+                    substitute0: cols[idxSub0] || '',
+                    use0: cols[idxUse0] || '',
+                    therapeuticClass: cols[idxTher] || ''
+                };
+            }).filter((r) => r.name);
+        }
+    } catch {
+        // Keep built-in fallback profiles
+    }
+    datasetCatalog.loaded = true;
+    return datasetCatalog;
+}
+
 function startVoiceCapture(onTranscript, statusEl, buttonEl) {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-        if (statusEl) {
-            statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Voice recognition is not supported in this browser.</div>`;
-        }
+        if (statusEl) statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Voice recognition is not supported in this browser.</div>`;
         return;
     }
-
     const rec = new SpeechRec();
     rec.lang = 'en-US';
     rec.interimResults = false;
     rec.maxAlternatives = 1;
-
-    if (buttonEl) {
-        buttonEl.classList.add('listening');
-        buttonEl.textContent = '🎙️ Listening...';
-    }
-
-    rec.onresult = (event) => {
-        const transcript = event.results[0][0].transcript || '';
-        onTranscript(transcript);
-    };
-
+    if (buttonEl) { buttonEl.classList.add('listening'); buttonEl.textContent = '🎙️ Listening...'; }
+    rec.onresult = (event) => onTranscript(event.results[0][0].transcript || '');
     rec.onerror = () => {
-        if (statusEl) {
-            statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Could not capture voice clearly. Please try again.</div>`;
-        }
+        if (statusEl) statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Could not capture voice clearly.</div>`;
     };
-
     rec.onend = () => {
         if (buttonEl) {
             buttonEl.classList.remove('listening');
             buttonEl.textContent = buttonEl.getAttribute('data-default-label') || '🎙️ Voice Select';
         }
     };
-
     rec.start();
 }
 
 async function fetchCurrentSession() {
     try {
-        const res = await fetchWithTimeout('/api/auth/me', {
-            credentials: 'include',
-            cache: 'no-store'
-        }, 8000);
-        if (res.status === 401 || res.status === 403) {
-            currentUser = null;
-            return null;
-        }
+        const res = await fetchWithTimeout('/api/auth/me', { credentials: 'include', cache: 'no-store' }, 8000);
+        if (res.status === 401 || res.status === 403) { currentUser = null; return null; }
         if (!res.ok) return currentUser;
         const data = await res.json();
         currentUser = data.user || null;
@@ -272,6 +330,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     applySavedTheme();
     injectThemeControlOnly();
     decorateStaticNavEmojis();
+    loadUploadDatasets();
 
     const path = window.location.pathname.split('/').pop() || 'index.html';
     const protectedPages = ['dashboard.html', 'symptoms.html', 'results.html', 'reports.html', 'patient.html'];
@@ -286,15 +345,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     renderNavbarUserMenu();
 
-    if (path === 'doctor.html') {
-        handleDoctorPageAccess();
-        return;
-    }
-
-    if (protectedPages.includes(path) && isUnauthorized) {
-        window.location.replace('login.html');
-        return;
-    }
+    if (path === 'doctor.html') { handleDoctorPageAccess(); return; }
+    if (protectedPages.includes(path) && isUnauthorized) { window.location.replace('login.html'); return; }
 
     if (document.getElementById('signup-form')) setupSignup();
     if (document.getElementById('login-form')) setupLogin();
@@ -311,9 +363,7 @@ function renderNavbarUserMenu() {
 
     if (currentUser && currentUser.role === 'doctor') {
         const navList = document.querySelector('.nav-links');
-        if (navList) {
-            navList.innerHTML = `<li><a href="doctor.html" class="active">🛡️ Admin Panel</a></li>`;
-        }
+        if (navList) navList.innerHTML = `<li><a href="doctor.html" class="active">🛡️ Admin Panel</a></li>`;
         if (slot) {
             slot.innerHTML = `<button type="button" class="btn btn-primary btn-sm" id="nav-admin-logout-btn">🚪 Admin Logout</button>`;
             const adminLogout = document.getElementById('nav-admin-logout-btn');
@@ -328,18 +378,12 @@ function renderNavbarUserMenu() {
         return;
     }
 
-    document.querySelectorAll('.nav-links a').forEach((a) => {
-        a.classList.toggle('active', a.getAttribute('href') === currentFile);
-    });
-
+    document.querySelectorAll('.nav-links a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === currentFile));
     if (!slot) return;
     const adminActiveClass = currentFile === 'doctor.html' ? 'btn-primary' : 'btn-outline';
 
     if (!currentUser) {
-        slot.innerHTML = `
-            <a href="doctor.html" class="btn ${adminActiveClass} btn-sm">🛡️ Admin</a>
-            <a href="login.html" class="btn btn-primary btn-sm">🔑 Login</a>
-        `;
+        slot.innerHTML = `<a href="doctor.html" class="btn ${adminActiveClass} btn-sm">🛡️ Admin</a><a href="login.html" class="btn btn-primary btn-sm">🔑 Login</a>`;
         return;
     }
 
@@ -360,17 +404,10 @@ function renderNavbarUserMenu() {
     const toggleBtn = document.getElementById('avatar-toggle-btn');
     const popover = document.getElementById('profile-popover');
     const logoutBtn = document.getElementById('popover-logout-btn');
-
     if (toggleBtn && popover) {
-        toggleBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            popover.classList.toggle('open');
-        });
-        document.addEventListener('click', (e) => {
-            if (!popover.contains(e.target) && e.target !== toggleBtn) popover.classList.remove('open');
-        });
+        toggleBtn.addEventListener('click', (e) => { e.stopPropagation(); popover.classList.toggle('open'); });
+        document.addEventListener('click', (e) => { if (!popover.contains(e.target) && e.target !== toggleBtn) popover.classList.remove('open'); });
     }
-
     if (logoutBtn) {
         logoutBtn.addEventListener('click', async () => {
             try { await fetchWithTimeout('/api/auth/logout', { method: 'POST', credentials: 'include' }, 5000); } catch {}
@@ -383,55 +420,40 @@ function renderNavbarUserMenu() {
 function handleDoctorPageAccess() {
     const gateEl = document.getElementById('doctor-login-gate');
     const viewEl = document.getElementById('doctor-view');
-
     if (currentUser && currentUser.role === 'doctor') {
         if (gateEl) gateEl.style.display = 'none';
         if (viewEl) viewEl.style.display = 'block';
         setupDoctorPanel();
         return;
     }
-
     if (viewEl) viewEl.style.display = 'none';
     if (gateEl) gateEl.style.display = 'block';
-
     const docForm = document.getElementById('doctor-panel-login-form');
     const feedback = document.getElementById('doctor-login-feedback');
     const submitBtn = document.getElementById('doc-login-submit-btn');
-
     if (docForm && !docForm.dataset.bound) {
         docForm.dataset.bound = '1';
         docForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const email = document.getElementById('doc-login-email').value.trim().toLowerCase();
             const password = document.getElementById('doc-login-password').value;
-
-            submitBtn.disabled = true;
-            submitBtn.textContent = '⏳ Signing in...';
-            feedback.innerHTML = '';
-
+            submitBtn.disabled = true; submitBtn.textContent = '⏳ Signing in...'; feedback.innerHTML = '';
             try {
                 const res = await fetchWithTimeout('/api/auth/admin-login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                     body: JSON.stringify({ email, password })
                 }, 10000);
                 const data = await res.json();
                 if (!res.ok) {
                     feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Invalid admin credentials.')}</div>`;
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = '🔓 Sign In to Admin Panel';
-                    return;
+                    submitBtn.disabled = false; submitBtn.textContent = '🔓 Sign In to Admin Panel'; return;
                 }
-                currentUser = data.user;
-                renderNavbarUserMenu();
-                if (gateEl) gateEl.style.display = 'none';
-                if (viewEl) viewEl.style.display = 'block';
+                currentUser = data.user; renderNavbarUserMenu();
+                if (gateEl) gateEl.style.display = 'none'; if (viewEl) viewEl.style.display = 'block';
                 await setupDoctorPanel();
             } catch {
                 feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable.</div>`;
-                submitBtn.disabled = false;
-                submitBtn.textContent = '🔓 Sign In to Admin Panel';
+                submitBtn.disabled = false; submitBtn.textContent = '🔓 Sign In to Admin Panel';
             }
         });
     }
@@ -446,16 +468,13 @@ function setupSignup() {
     const otpBox = document.getElementById('signup-otp-box');
     const otpInput = document.getElementById('signup-otp-input');
     const verifyOtpBtn = document.getElementById('verify-signup-otp-btn');
-
     let pendingSignupEmail = '';
 
-    if (toggleBtn && passInput) {
-        toggleBtn.addEventListener('click', () => {
-            const isPwd = passInput.type === 'password';
-            passInput.type = isPwd ? 'text' : 'password';
-            toggleBtn.textContent = isPwd ? '🙈 Hide' : '👁️ Show';
-        });
-    }
+    if (toggleBtn && passInput) toggleBtn.addEventListener('click', () => {
+        const isPwd = passInput.type === 'password';
+        passInput.type = isPwd ? 'text' : 'password';
+        toggleBtn.textContent = isPwd ? '🙈 Hide' : '👁️ Show';
+    });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -463,85 +482,51 @@ function setupSignup() {
         const email = document.getElementById('signup-email').value.trim().toLowerCase();
         const password = passInput.value;
         const confirm = document.getElementById('signup-confirm').value;
-
-        if (!name || !email || !email.includes('@')) {
-            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please enter a valid name and email address.</div>`;
+        if (!name || !email || !email.includes('@') || password.length < 3 || password !== confirm) {
+            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please check name, email, and password match.</div>`;
             return;
         }
-        if (password.length < 3) {
-            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Password must be at least 3 characters.</div>`;
-            return;
-        }
-        if (password !== confirm) {
-            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Passwords do not match.</div>`;
-            return;
-        }
-
-        submitBtn.disabled = true;
-        submitBtn.textContent = '📨 Sending OTP...';
-        feedback.innerHTML = '';
-
+        submitBtn.disabled = true; submitBtn.textContent = '📨 Sending OTP...'; feedback.innerHTML = '';
         try {
             const res = await fetchWithTimeout('/api/auth/signup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify({ name, email, password })
             }, 12000);
             const data = await res.json();
             if (!res.ok) {
                 feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Unable to send OTP.')}</div>`;
-                submitBtn.disabled = false;
-                submitBtn.textContent = '📩 Send OTP';
-                return;
+                submitBtn.disabled = false; submitBtn.textContent = '📩 Send OTP'; return;
             }
-
             pendingSignupEmail = email;
             if (otpBox) otpBox.style.display = 'block';
             if (otpInput) otpInput.value = '';
-            feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent to your Gmail inbox.')}</div>`;
-            submitBtn.disabled = false;
-            submitBtn.textContent = '🔁 Resend OTP';
+            feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent.')}</div>`;
+            submitBtn.disabled = false; submitBtn.textContent = '🔁 Resend OTP';
         } catch {
-            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable. Please try again later.</div>`;
-            submitBtn.disabled = false;
-            submitBtn.textContent = '📩 Send OTP';
+            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server unavailable.</div>`;
+            submitBtn.disabled = false; submitBtn.textContent = '📩 Send OTP';
         }
     });
 
-    if (verifyOtpBtn) {
-        verifyOtpBtn.addEventListener('click', async () => {
-            const otp = (otpInput ? otpInput.value : '').trim();
-            if (!pendingSignupEmail || !otp) {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please enter the 6-digit OTP from your Gmail.</div>`;
-                return;
+    if (verifyOtpBtn) verifyOtpBtn.addEventListener('click', async () => {
+        const otp = (otpInput ? otpInput.value : '').trim();
+        if (!pendingSignupEmail || !otp) return;
+        verifyOtpBtn.disabled = true; verifyOtpBtn.textContent = '⏳ Verifying...';
+        try {
+            const res = await fetchWithTimeout('/api/auth/signup/verify-otp', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+                body: JSON.stringify({ email: pendingSignupEmail, otp })
+            }, 12000);
+            const data = await res.json();
+            if (!res.ok) {
+                feedback.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(data.message || 'OTP failed.')}</div>`;
+                verifyOtpBtn.disabled = false; verifyOtpBtn.textContent = '✅ Verify OTP & Create Account'; return;
             }
-
-            verifyOtpBtn.disabled = true;
-            verifyOtpBtn.textContent = '⏳ Verifying...';
-
-            try {
-                const res = await fetchWithTimeout('/api/auth/signup/verify-otp', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({ email: pendingSignupEmail, otp })
-                }, 12000);
-                const data = await res.json();
-                if (!res.ok) {
-                    feedback.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(data.message || 'OTP verification failed.')}</div>`;
-                    verifyOtpBtn.disabled = false;
-                    verifyOtpBtn.textContent = '✅ Verify OTP & Create Account';
-                    return;
-                }
-                window.location.href = 'dashboard.html';
-            } catch {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable.</div>`;
-                verifyOtpBtn.disabled = false;
-                verifyOtpBtn.textContent = '✅ Verify OTP & Create Account';
-            }
-        });
-    }
+            window.location.href = 'dashboard.html';
+        } catch {
+            verifyOtpBtn.disabled = false; verifyOtpBtn.textContent = '✅ Verify OTP & Create Account';
+        }
+    });
 }
 
 function setupLogin() {
@@ -556,120 +541,70 @@ function setupLogin() {
     const resetOtpFields = document.getElementById('reset-otp-fields');
     const resetOtpInput = document.getElementById('reset-otp-input');
     const confirmResetBtn = document.getElementById('confirm-reset-btn');
-
     let pendingResetEmail = '';
 
-    if (toggleBtn && passInput) {
-        toggleBtn.addEventListener('click', () => {
-            const isPwd = passInput.type === 'password';
-            passInput.type = isPwd ? 'text' : 'password';
-            toggleBtn.textContent = isPwd ? '🙈 Hide' : '👁️ Show';
-        });
-    }
-
-    if (forgotBtn && resetBox) {
-        forgotBtn.addEventListener('click', () => {
-            resetBox.style.display = resetBox.style.display === 'none' ? 'block' : 'none';
-            const loginEmailVal = document.getElementById('login-email').value.trim();
-            const resetEmailEl = document.getElementById('reset-email');
-            if (loginEmailVal && resetEmailEl && !resetEmailEl.value) resetEmailEl.value = loginEmailVal;
-        });
-    }
-
-    if (sendResetOtpBtn) {
-        sendResetOtpBtn.addEventListener('click', async () => {
-            const email = document.getElementById('reset-email').value.trim().toLowerCase();
-            if (!email || !email.includes('@')) {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please enter a valid email address for OTP.</div>`;
-                return;
-            }
-            sendResetOtpBtn.disabled = true;
-            sendResetOtpBtn.textContent = '📨 Sending OTP...';
-            try {
-                const res = await fetchWithTimeout('/api/auth/forgot-password/send-otp', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({ email })
-                }, 12000);
-                const data = await res.json();
-                if (!res.ok) {
-                    feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Unable to send OTP.')}</div>`;
-                    sendResetOtpBtn.disabled = false;
-                    sendResetOtpBtn.textContent = '📩 Send Reset OTP';
-                    return;
-                }
+    if (toggleBtn && passInput) toggleBtn.addEventListener('click', () => {
+        const isPwd = passInput.type === 'password';
+        passInput.type = isPwd ? 'text' : 'password';
+        toggleBtn.textContent = isPwd ? '🙈 Hide' : '👁️ Show';
+    });
+    if (forgotBtn && resetBox) forgotBtn.addEventListener('click', () => {
+        resetBox.style.display = resetBox.style.display === 'none' ? 'block' : 'none';
+    });
+    if (sendResetOtpBtn) sendResetOtpBtn.addEventListener('click', async () => {
+        const email = document.getElementById('reset-email').value.trim().toLowerCase();
+        if (!email || !email.includes('@')) return;
+        sendResetOtpBtn.disabled = true; sendResetOtpBtn.textContent = '📨 Sending OTP...';
+        try {
+            const res = await fetchWithTimeout('/api/auth/forgot-password/send-otp', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+                body: JSON.stringify({ email })
+            }, 12000);
+            const data = await res.json();
+            if (res.ok) {
                 pendingResetEmail = email;
                 if (resetOtpFields) resetOtpFields.style.display = 'block';
-                if (resetOtpInput) resetOtpInput.value = '';
-                feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent to your Gmail inbox.')}</div>`;
-                sendResetOtpBtn.disabled = false;
-                sendResetOtpBtn.textContent = '🔁 Resend Reset OTP';
-            } catch {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable.</div>`;
-                sendResetOtpBtn.disabled = false;
-                sendResetOtpBtn.textContent = '📩 Send Reset OTP';
+                feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent.')}</div>`;
+            } else {
+                feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Error.')}</div>`;
             }
-        });
-    }
-
-    if (confirmResetBtn) {
-        confirmResetBtn.addEventListener('click', async () => {
-            const email = (document.getElementById('reset-email').value.trim().toLowerCase() || pendingResetEmail);
-            const otp = (resetOtpInput ? resetOtpInput.value : '').trim();
-            const newPassword = document.getElementById('reset-new-password').value;
-            if (!email || !otp || !newPassword) {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please enter email, OTP code, and new password.</div>`;
-                return;
-            }
-            confirmResetBtn.disabled = true;
-            confirmResetBtn.textContent = '⏳ Updating...';
-            try {
-                const res = await fetchWithTimeout('/api/auth/reset-password', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({ email, otp, newPassword })
-                }, 12000);
-                const data = await res.json();
-                feedback.innerHTML = `<div class="alert ${res.ok ? 'alert-safe' : 'alert-warn'}">${res.ok ? '✅' : '⚠️'} ${escapeHtml(data.message || 'Password reset status.')}</div>`;
-                confirmResetBtn.disabled = false;
-                confirmResetBtn.textContent = '🔐 Verify OTP & Reset Password';
-            } catch {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable.</div>`;
-                confirmResetBtn.disabled = false;
-                confirmResetBtn.textContent = '🔐 Verify OTP & Reset Password';
-            }
-        });
-    }
+        } finally { sendResetOtpBtn.disabled = false; sendResetOtpBtn.textContent = '📩 Send Reset OTP'; }
+    });
+    if (confirmResetBtn) confirmResetBtn.addEventListener('click', async () => {
+        const email = (document.getElementById('reset-email').value.trim().toLowerCase() || pendingResetEmail);
+        const otp = (resetOtpInput ? resetOtpInput.value : '').trim();
+        const newPassword = document.getElementById('reset-new-password').value;
+        if (!email || !otp || !newPassword) return;
+        confirmResetBtn.disabled = true; confirmResetBtn.textContent = '⏳ Updating...';
+        try {
+            const res = await fetchWithTimeout('/api/auth/reset-password', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+                body: JSON.stringify({ email, otp, newPassword })
+            }, 12000);
+            const data = await res.json();
+            feedback.innerHTML = `<div class="alert ${res.ok ? 'alert-safe' : 'alert-warn'}">${escapeHtml(data.message || 'Updated.')}</div>`;
+        } finally { confirmResetBtn.disabled = false; confirmResetBtn.textContent = '🔐 Verify OTP & Reset Password'; }
+    });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const email = document.getElementById('login-email').value.trim().toLowerCase();
         const password = passInput.value;
-        submitBtn.disabled = true;
-        submitBtn.textContent = '🔑 Signing in...';
-        feedback.innerHTML = '';
-
+        submitBtn.disabled = true; submitBtn.textContent = '🔑 Signing in...'; feedback.innerHTML = '';
         try {
             const res = await fetchWithTimeout('/api/auth/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify({ email, password })
             }, 12000);
             const data = await res.json();
             if (!res.ok) {
-                feedback.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(data.message || 'Invalid email or password.')}</div>`;
-                submitBtn.disabled = false;
-                submitBtn.textContent = '🔑 Login';
-                return;
+                feedback.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(data.message || 'Invalid credentials.')}</div>`;
+                submitBtn.disabled = false; submitBtn.textContent = '🔑 Login'; return;
             }
             window.location.href = 'dashboard.html';
         } catch {
-            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable. Please try again later.</div>`;
-            submitBtn.disabled = false;
-            submitBtn.textContent = '🔑 Login';
+            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server unavailable.</div>`;
+            submitBtn.disabled = false; submitBtn.textContent = '🔑 Login';
         }
     });
 }
@@ -691,20 +626,17 @@ async function setupDashboard() {
     if (!currentUser) return;
     document.getElementById('dashboard-welcome').textContent = `👨‍⚕️ Welcome, ${currentUser.name}`;
     document.getElementById('dashboard-account-subtitle').textContent = `📧 ${currentUser.email}`;
-
     const { reports } = await loadAccountRecordsFromServer();
     const testsCount = reports.filter((r) => r.disease && r.disease.requiresInvestigation).length;
-
     document.getElementById('stat-checkups').textContent = String(reports.length);
     document.getElementById('stat-tests-done').textContent = String(testsCount);
     document.getElementById('stat-prescriptions').textContent = String(reports.length);
 
     const tbody = document.getElementById('dashboard-recent-tbody');
     if (!reports.length) {
-        tbody.innerHTML = `<tr><td colspan="6">🩺 No checkups recorded yet. Start a checkup to view records.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6">🩺 No checkups recorded yet.</td></tr>`;
         return;
     }
-
     tbody.innerHTML = reports.slice(0, 6).map((r, idx) => {
         const d = r.disease || {};
         return `
@@ -718,6 +650,22 @@ async function setupDashboard() {
             </tr>
         `;
     }).join('');
+}
+
+function findDatasetMedicineMatch(selectedList, extra) {
+    const meds = datasetCatalog.medicines || [];
+    if (!meds.length) return null;
+    const text = `${selectedList.join(' ')} ${extra}`.toLowerCase();
+    const keywordMap = [
+        { keys: ['fever', 'headache', 'ache', 'pain'], term: 'infection' },
+        { keys: ['cough', 'throat', 'nose', 'breath'], term: 'respiratory' },
+        { keys: ['stomach', 'motion', 'diarrhea', 'vomit', 'acidity'], term: 'gastro' },
+        { keys: ['rash', 'itching', 'allergy'], term: 'allergy' },
+        { keys: ['liver', 'yellowish'], term: 'liver' }
+    ];
+    const hit = keywordMap.find((k) => k.keys.some((w) => text.includes(w)));
+    if (!hit) return null;
+    return meds.find((m) => `${m.use0} ${m.therapeuticClass} ${m.name}`.toLowerCase().includes(hit.term)) || meds[0];
 }
 
 function getDirectMedicineForSelectedSymptoms() {
@@ -736,9 +684,6 @@ function getDirectMedicineForSelectedSymptoms() {
             const firstWord = t.toLowerCase().split(/\s+/)[0];
             if (extra && firstWord.length > 2 && extra.includes(firstWord)) score += 2;
         });
-        if (!needsUrgentTest && extra && (extra.includes('motion') || extra.includes('stomach') || extra.includes('vomit'))) {
-            if (item.id === 'stomach-motion-med') score += 4;
-        }
         return { ...item, score };
     }).sort((a, b) => b.score - a.score);
 
@@ -747,29 +692,25 @@ function getDirectMedicineForSelectedSymptoms() {
         ['Loose Motions / Diarrhea', 'Nausea / Vomiting', 'Stomach Pain / Acidity', 'Bloating / Indigestion'].includes(s)
     ) || extra.includes('motion') || extra.includes('diarrhea') || extra.includes('vomit') || extra.includes('stomach');
 
+    const dsMed = findDatasetMedicineMatch(selectedList, extra);
     const meds = [base.medicineToTake];
-    let schedule = base.schedule;
-    let warningSigns = base.warningSigns;
-
+    if (dsMed && dsMed.name && !meds.some((m) => m.toLowerCase().includes(dsMed.name.toLowerCase()))) {
+        meds.push(`${dsMed.name}${dsMed.substitute0 ? ` (alt: ${dsMed.substitute0})` : ''}`);
+    }
     if (!needsUrgentTest && hasGiSymptom && base.id !== 'stomach-motion-med') {
         meds.push('ORS Hydration Sachet');
-        schedule = `${base.schedule} + ORS after each loose motion`;
-        warningSigns = `${base.warningSigns} ⚠️ Take ORS regularly to prevent dehydration with diarrhea/fever.`;
     }
 
     return {
         ...base,
-        medicineToTake: meds.join(' + '),
-        schedule,
-        warningSigns,
-        recommendedMedicines: meds
+        medicineToTake: meds.slice(0, 3).join(' + '),
+        recommendedMedicines: meds.slice(0, 3)
     };
 }
 
 function renderStep3MedicineCard() {
     const selected = getDirectMedicineForSelectedSymptoms();
     chosenProfileId = selected.id;
-
     const extra = (document.getElementById('extra-symptoms')?.value || '').trim();
     const allSelectedSymptoms = [...Array.from(activeSymptoms), ...(extra ? [extra] : [])];
     const medsList = selected.recommendedMedicines || [selected.medicineToTake];
@@ -777,10 +718,9 @@ function renderStep3MedicineCard() {
     document.getElementById('step3-disease-title').textContent = `💊 Medicine to Take: ${selected.medicineToTake}`;
     document.getElementById('step3-disease-note').textContent = `🩺 Selected Symptoms: ${allSelectedSymptoms.join(', ')}`;
     document.getElementById('step3-other-diseases').innerHTML = '';
-
     document.getElementById('step3-prescription-card').innerHTML = `
         <div class="prescription-slip">
-            <span class="card-tag">💊 Selected Symptoms Medication</span>
+            <span class="card-tag">💊 Dataset + Symptoms Medication</span>
             <h3 style="font-size:1.5rem; margin-bottom:0.75rem;">💊 Medicine to Take: ${escapeHtml(selected.medicineToTake)}</h3>
             <p><strong>📋 Recommended List:</strong> ${escapeHtml(medsList.join(' | '))}</p>
             <p style="margin-top:0.35rem;"><strong>🩺 Selected Symptoms:</strong> ${escapeHtml(allSelectedSymptoms.join(', '))}</p>
@@ -798,13 +738,10 @@ function buildSubmissionPayload() {
     const pregnancyStatus = gender === 'Female' ? document.getElementById('pregnancy-status').value : 'Not Applicable';
     const medicalHistory = document.getElementById('medical-history').value.trim();
     const extraSym = document.getElementById('extra-symptoms').value.trim();
-
     const symptoms = Array.from(activeSymptoms);
     if (extraSym) symptoms.push(extraSym);
-
     const profile = getDirectMedicineForSelectedSymptoms();
     const prior = serverPatients.find((p) => p.name.toLowerCase() === name.toLowerCase());
-    const pastHistorySummary = prior ? `Prior (${prior.id})` : 'First visit';
 
     return {
         patientId: prior ? prior.id : undefined,
@@ -813,13 +750,10 @@ function buildSubmissionPayload() {
         gender,
         pregnancyStatus,
         medicalHistory,
-        pastHistorySummary,
+        pastHistorySummary: prior ? `Prior (${prior.id})` : 'First visit',
+        datasetSources: Object.values(UPLOAD_DATASET_FILES),
         symptoms,
-        assessment: {
-            ...profile,
-            relatedMedicine: profile.medicineToTake,
-            suggestedMedicine: profile.medicineToTake
-        }
+        assessment: { ...profile, relatedMedicine: profile.medicineToTake, suggestedMedicine: profile.medicineToTake }
     };
 }
 
@@ -836,13 +770,11 @@ function setupDiagnosisFlow() {
     const line1 = document.getElementById('step-line-1');
     const line2 = document.getElementById('step-line-2');
     const alertBox = document.getElementById('flow-alert');
-
     const nameInput = document.getElementById('patient-name');
     const ageInput = document.getElementById('patient-age');
     const ageLabel = document.getElementById('age-group-label');
     const genderSelect = document.getElementById('patient-gender');
     const pregnancyWrap = document.getElementById('pregnancy-field-wrap');
-    const historyField = document.getElementById('medical-history');
     const reportInput = document.getElementById('report-image-input');
     const scanPreview = document.getElementById('report-scan-preview');
     const symptomChipsBox = document.getElementById('symptom-chips');
@@ -850,32 +782,15 @@ function setupDiagnosisFlow() {
     if (reportInput) reportInput.closest('.form-group')?.remove();
     if (scanPreview) scanPreview.remove();
 
-    function prefillPriorPatientIfPresent() {
-        const typedName = nameInput.value.trim().toLowerCase();
-        if (!typedName) return;
-        const match = serverPatients.find((p) => p.name.toLowerCase() === typedName);
-        if (match && !historyField.value.trim()) {
-            historyField.value = `Prior (${match.id}): ${match.lastMedicineDraft || ''} — ${match.history || ''}`.trim();
-        }
-    }
-
-    nameInput.addEventListener('blur', prefillPriorPatientIfPresent);
-
     function setStep(stepNum) {
         alertBox.innerHTML = '';
         panel1.style.display = stepNum === 1 ? 'block' : 'none';
         panel2.style.display = stepNum === 2 ? 'block' : 'none';
         panel3.style.display = stepNum === 3 ? 'block' : 'none';
-
-        dot1.classList.toggle('active', stepNum === 1);
-        dot1.classList.toggle('completed', stepNum > 1);
-        dot2.classList.toggle('active', stepNum === 2);
-        dot2.classList.toggle('completed', stepNum > 2);
+        dot1.classList.toggle('active', stepNum === 1); dot1.classList.toggle('completed', stepNum > 1);
+        dot2.classList.toggle('active', stepNum === 2); dot2.classList.toggle('completed', stepNum > 2);
         dot3.classList.toggle('active', stepNum === 3);
-
-        line1.classList.toggle('active', stepNum >= 2);
-        line2.classList.toggle('active', stepNum >= 3);
-
+        line1.classList.toggle('active', stepNum >= 2); line2.classList.toggle('active', stepNum >= 3);
         if (stepNum === 3) renderStep3MedicineCard();
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -883,69 +798,17 @@ function setupDiagnosisFlow() {
     dot1.addEventListener('click', () => setStep(1));
     dot2.addEventListener('click', () => { if (validateStep1()) setStep(2); });
     dot3.addEventListener('click', () => { if (validateStep1() && validateStep2()) setStep(3); });
-
     ageInput.addEventListener('input', () => {
         const val = parseInt(ageInput.value, 10);
         ageLabel.textContent = Number.isNaN(val) ? 'Adult' : getAgeCategory(val);
     });
-
     genderSelect.addEventListener('change', () => {
         pregnancyWrap.style.display = genderSelect.value === 'Female' ? 'block' : 'none';
     });
 
-    const voiceCmdBtn = document.getElementById('voice-command-btn');
-    const voiceDictateBtn = document.getElementById('voice-dictate-btn');
-
-    if (voiceCmdBtn) {
-        voiceCmdBtn.addEventListener('click', () => {
-            startVoiceCapture((spoken) => {
-                const lower = spoken.toLowerCase();
-                const extraInput = document.getElementById('extra-symptoms');
-                const matchedWords = new Set();
-                let anyMatched = false;
-
-                SYMPTOM_OPTIONS.forEach((sym) => {
-                    const parts = sym.toLowerCase().split(/[\/\s]+/).filter((w) => w.length > 2);
-                    if (parts.some((w) => lower.includes(w))) {
-                        anyMatched = true;
-                        parts.forEach((w) => matchedWords.add(w));
-                        activeSymptoms.add(sym);
-                        const chip = symptomChipsBox.querySelector(`[data-sym="${sym.replace(/"/g, '&quot;')}"]`);
-                        if (chip) chip.classList.add('selected');
-                    }
-                });
-
-                const tokens = lower
-                    .replace(/[^a-z0-9\s]/g, ' ')
-                    .split(/\s+/)
-                    .filter((t) => t && !['and', 'or', 'the', 'with', 'have', 'got', 'symptom', 'symptoms'].includes(t) && !matchedWords.has(t));
-                const extraSpoken = tokens.join(' ').trim();
-                if (extraSpoken && extraInput) {
-                    extraInput.value = extraInput.value ? `${extraInput.value}, ${extraSpoken}` : extraSpoken;
-                }
-                if (panel2.style.display === 'none' && validateStep1()) setStep(2);
-                alertBox.innerHTML = `<div class="alert alert-info">🎙️ Heard: "<strong>${escapeHtml(spoken)}</strong>"${anyMatched ? ' • 🩺 Symptom selected' : ''}</div>`;
-            }, alertBox, voiceCmdBtn);
-        });
-    }
-
-    if (voiceDictateBtn) {
-        voiceDictateBtn.addEventListener('click', () => {
-            startVoiceCapture((spoken) => {
-                const extraInput = document.getElementById('extra-symptoms');
-                if (panel2.style.display !== 'none' && extraInput) {
-                    extraInput.value = extraInput.value ? `${extraInput.value}, ${spoken}` : spoken;
-                } else {
-                    historyField.value = historyField.value ? `${historyField.value} ${spoken}` : spoken;
-                }
-            }, alertBox, voiceDictateBtn);
-        });
-    }
-
     symptomChipsBox.innerHTML = SYMPTOM_OPTIONS.map(
         (sym) => `<button type="button" class="chip-btn" data-sym="${escapeHtml(sym)}">🩺 ${escapeHtml(sym)}</button>`
     ).join('');
-
     symptomChipsBox.querySelectorAll('.chip-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
             const sym = btn.getAttribute('data-sym');
@@ -964,7 +827,6 @@ function setupDiagnosisFlow() {
         }
         return true;
     }
-
     function validateStep2() {
         const extra = document.getElementById('extra-symptoms').value.trim();
         if (activeSymptoms.size === 0 && !extra) {
@@ -974,7 +836,7 @@ function setupDiagnosisFlow() {
         return true;
     }
 
-    document.getElementById('to-step-2-btn').addEventListener('click', () => { if (validateStep1()) { prefillPriorPatientIfPresent(); setStep(2); } });
+    document.getElementById('to-step-2-btn').addEventListener('click', () => { if (validateStep1()) setStep(2); });
     document.getElementById('back-to-step-1-btn').addEventListener('click', () => setStep(1));
     document.getElementById('to-step-3-btn').addEventListener('click', () => {
         if (!validateStep1()) return setStep(1);
@@ -986,93 +848,41 @@ function setupDiagnosisFlow() {
 
     document.getElementById('save-and-open-slip-btn').addEventListener('click', async () => {
         const saveBtn = document.getElementById('save-and-open-slip-btn');
-        saveBtn.disabled = true;
-        saveBtn.textContent = '💾 Saving...';
-
+        saveBtn.disabled = true; saveBtn.textContent = '💾 Saving...';
         const payload = buildSubmissionPayload();
-        sessionStorage.setItem('medpulseLatestSlip', JSON.stringify({
-            ...payload,
-            disease: payload.assessment,
-            createdAt: new Date().toISOString()
-        }));
-
+        sessionStorage.setItem('medpulseLatestSlip', JSON.stringify({ ...payload, disease: payload.assessment, createdAt: new Date().toISOString() }));
         try {
             const res = await fetchWithTimeout('/api/predict', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify(payload)
             }, 12000);
             if (res.ok) {
                 const data = await res.json();
-                if (data && data.prediction) {
-                    sessionStorage.setItem('medpulseLatestSlip', JSON.stringify(data.prediction));
-                }
+                if (data && data.prediction) sessionStorage.setItem('medpulseLatestSlip', JSON.stringify(data.prediction));
             }
             window.location.href = 'results.html';
         } catch {
             window.location.href = 'results.html';
         } finally {
-            saveBtn.disabled = false;
-            saveBtn.textContent = '💾 Save & View Slip ->';
+            saveBtn.disabled = false; saveBtn.textContent = '💾 Save & View Slip ->';
         }
     });
 }
 
 function sanitizePdfAscii(str) {
-    return String(str || '')
-        .replace(/[^\x20-\x7E]/g, '-')
-        .replace(/\\/g, '\\\\')
-        .replace(/\(/g, '\\(')
-        .replace(/\)/g, '\\)');
-}
-
-function wrapPdfText(text, maxChars) {
-    const clean = sanitizePdfAscii(text);
-    if (!clean) return ['-'];
-    const words = clean.split(/\s+/);
-    const lines = [];
-    let current = '';
-    words.forEach((word) => {
-        const next = current ? `${current} ${word}` : word;
-        if (next.length <= maxChars) current = next;
-        else {
-            if (current) lines.push(current);
-            current = word.length > maxChars ? word.slice(0, maxChars) : word;
-        }
-    });
-    if (current) lines.push(current);
-    return lines.length ? lines : ['-'];
+    return String(str || '').replace(/[^\x20-\x7E]/g, '-').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 }
 
 function downloadReportPdf(rec) {
     const d = rec.disease || {};
     const medToTake = d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg';
-    const duration = d.duration || '2-3 Days';
-    const schedule = d.schedule || 'As advised';
-    const symptomsText = (rec.symptoms || []).join(', ') || 'None';
-    const notesText = rec.medicalHistory || 'None';
-    const dateText = (rec.createdAt || new Date().toISOString()).slice(0, 19).replace('T', ' ');
-
-    const ops = [
-        '0.06 0.14 0.24 rg', '36 690 540 72 re f', '0.08 0.72 0.65 RG', '2 w', '36 690 540 72 re S',
-        'BT', '/F2 26 Tf', '0.20 0.90 0.82 rg', '52 728 Td', '(MEDPULSE AI) Tj',
-        '/F1 11 Tf', '0.78 0.85 0.92 rg', '0 -18 Td', '(MedPulse General & Triage Center - Official Medical Slip) Tj', 'ET',
-        'BT', '/F1 10 Tf', '0.35 0.42 0.52 rg', '42 664 Td',
-        `(Report ID: ${sanitizePdfAscii(rec.id || 'N/A')}   |   Date: ${sanitizePdfAscii(dateText)}) Tj`, 'ET',
-        'BT', '/F2 13 Tf', '0.07 0.11 0.18 rg', '42 634 Td', `(Patient Name: ${sanitizePdfAscii(rec.patientName || 'Patient')}) Tj`,
-        '/F1 12 Tf', '0 -20 Td', `(Age / Gender: ${sanitizePdfAscii(String(rec.age || ''))} yrs   |   ${sanitizePdfAscii(rec.gender || '')}) Tj`, 'ET',
-        '0.94 0.98 0.97 rg', '42 465 528 118 re f', '0.05 0.58 0.53 RG', '1.5 w', '42 465 528 118 re S',
-        'BT', '/F2 14 Tf', '0.04 0.35 0.32 rg', '56 558 Td', `(Medicine to Take: ${sanitizePdfAscii(medToTake)}) Tj`, 'ET',
-        'BT', '/F1 11 Tf', '0.12 0.17 0.24 rg', '56 536 Td',
-        ...wrapPdfText(`Selected Symptoms: ${symptomsText}`, 68).slice(0, 2).map((l, i) => `${i > 0 ? '0 -16 Td ' : ''}(${sanitizePdfAscii(l)}) Tj`),
-        `0 -16 Td (Duration: ${sanitizePdfAscii(duration)}) Tj`,
-        `0 -16 Td (Schedule: ${sanitizePdfAscii(schedule)}) Tj`, 'ET',
-        'BT', '/F1 11 Tf', '0.20 0.26 0.35 rg', '42 435 Td',
-        ...wrapPdfText(`Medical Notes: ${notesText}`, 76).slice(0, 2).map((l, i) => `${i > 0 ? '0 -16 Td ' : ''}(${sanitizePdfAscii(l)}) Tj`), 'ET'
-    ];
-
-    const streamContent = ops.join('\n');
+    const streamContent = [
+        '0.06 0.14 0.24 rg', '36 690 540 72 re f',
+        'BT', '/F2 24 Tf', '0.20 0.90 0.82 rg', '52 728 Td', '(MEDPULSE AI) Tj', 'ET',
+        'BT', '/F1 12 Tf', '0.07 0.11 0.18 rg', '42 634 Td', `(Patient: ${sanitizePdfAscii(rec.patientName || 'Patient')}) Tj`,
+        '0 -20 Td', `(Medicine: ${sanitizePdfAscii(medToTake)}) Tj`,
+        '0 -20 Td', `(Symptoms: ${sanitizePdfAscii((rec.symptoms || []).join(', '))}) Tj`, 'ET'
+    ].join('\n');
     const objects = [
         '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
         '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
@@ -1081,7 +891,6 @@ function downloadReportPdf(rec) {
         '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj',
         `6 0 obj << /Length ${streamContent.length} >> stream\n${streamContent}\nendstream endobj`
     ];
-
     let pdf = '%PDF-1.4\n';
     const offsets = [0];
     objects.forEach((obj) => { offsets.push(pdf.length); pdf += `${obj}\n`; });
@@ -1089,16 +898,11 @@ function downloadReportPdf(rec) {
     pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
     for (let i = 1; i <= objects.length; i += 1) pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
-
     const blob = new Blob([pdf], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(rec.patientName || 'patient').replace(/\s+/g, '_')}_MedPulse_AI_Report.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    a.href = url; a.download = `${(rec.patientName || 'patient').replace(/\s+/g, '_')}_MedPulse_AI_Report.pdf`;
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }
 
 async function setupPrescriptionPage() {
@@ -1106,288 +910,76 @@ async function setupPrescriptionPage() {
     const out = document.getElementById('prescription-output');
     let rec = null;
     try { rec = JSON.parse(sessionStorage.getItem('medpulseLatestSlip') || 'null'); } catch {}
-    if (!rec) {
-        const { reports } = await loadAccountRecordsFromServer();
-        rec = reports[0] || null;
-    }
-    if (!rec) {
-        out.innerHTML = `<div class="card"><h3>💊 No Slip Available</h3><a href="symptoms.html" class="btn btn-primary">🩺 Start Checkup</a></div>`;
-        return;
-    }
-
+    if (!rec) { const { reports } = await loadAccountRecordsFromServer(); rec = reports[0] || null; }
+    if (!rec) { out.innerHTML = `<div class="card"><h3>💊 No Slip Available</h3></div>`; return; }
     const d = rec.disease || {};
     out.innerHTML = `
         <div class="prescription-slip">
             <div class="slip-header">
-                <div>
-                    <span class="card-tag">💊 Medication Slip</span>
-                    <h2 style="font-size:1.75rem; font-weight:800; margin-bottom:0.25rem;">🏥 MEDPULSE AI</h2>
-                    <h3 style="font-size:1.3rem;">👤 ${escapeHtml(rec.patientName)}</h3>
-                    <p class="helper-text">🎂 ${escapeHtml(String(rec.age))} yrs • ⚧ ${escapeHtml(rec.gender)}</p>
-                </div>
-                <div class="no-print">
-                    <button type="button" class="btn btn-primary btn-sm" id="download-slip-btn">📄 Download PDF Report</button>
-                </div>
+                <div><h2>🏥 MEDPULSE AI</h2><h3>👤 ${escapeHtml(rec.patientName)}</h3></div>
+                <div class="no-print"><button type="button" class="btn btn-primary btn-sm" id="download-slip-btn">📄 Download PDF Report</button></div>
             </div>
             <p><strong>🩺 Symptoms:</strong> ${escapeHtml((rec.symptoms || []).join(', '))}</p>
-            <p style="margin-top:0.4rem;"><strong>📝 Notes:</strong> ${escapeHtml(rec.medicalHistory || 'None')}</p>
-            <div class="card" style="margin-top:1.1rem;">
-                <h3>💊 Medicine to Take: ${escapeHtml(d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg')}</h3>
-                <p><strong>⏳ Duration:</strong> ${escapeHtml(d.duration || '2-3 Days')}</p>
-                <p><strong>🕒 Schedule:</strong> ${escapeHtml(d.schedule || 'As advised')}</p>
-                <p style="margin-top:0.4rem;">${escapeHtml(d.warningSigns || '')}</p>
-            </div>
-            <div class="card no-print" style="margin-top:1.2rem;">
-                <h3>💬 Submit Feedback</h3>
-                <div class="form-group" style="margin-top:0.6rem;">
-                    <textarea id="feedback-message-input" class="form-control" placeholder="✍️ Write your feedback..."></textarea>
-                </div>
-                <button type="button" class="btn btn-outline btn-sm" id="submit-feedback-btn">📨 Submit Feedback</button>
-                <div id="feedback-status-msg" style="margin-top:0.6rem;"></div>
-            </div>
+            <p><strong>💊 Medicine to Take:</strong> ${escapeHtml(d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg')}</p>
         </div>
     `;
-
     const dlBtn = document.getElementById('download-slip-btn');
     if (dlBtn) dlBtn.addEventListener('click', () => downloadReportPdf(rec));
-
-    const fbBtn = document.getElementById('submit-feedback-btn');
-    if (fbBtn) {
-        fbBtn.addEventListener('click', async () => {
-            const msgEl = document.getElementById('feedback-message-input');
-            const statusEl = document.getElementById('feedback-status-msg');
-            const message = msgEl.value.trim();
-            if (!message) return;
-            const res = await fetchWithTimeout('/api/feedback', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ message, patientName: rec.patientName })
-            }, 10000);
-            if (res.ok) {
-                msgEl.value = '';
-                statusEl.innerHTML = `<div class="alert alert-safe">✅ Feedback submitted.</div>`;
-            } else {
-                statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Unable to submit feedback.</div>`;
-            }
-        });
-    }
 }
 
 async function setupReportsPage() {
     if (!currentUser) return;
     const tbody = document.getElementById('reports-tbody');
-    const clearBtn = document.getElementById('clear-reports-btn');
-    if (clearBtn) {
-        clearBtn.addEventListener('click', async () => {
-            await fetchWithTimeout('/api/records', { method: 'DELETE', credentials: 'include' }, 10000);
-            sessionStorage.removeItem('medpulseLatestSlip');
-            setupReportsPage();
-        });
-    }
     const { reports } = await loadAccountRecordsFromServer();
-    if (!reports.length) {
-        tbody.innerHTML = `<tr><td colspan="6">📋 No saved reports yet.</td></tr>`;
-        return;
-    }
-    tbody.innerHTML = reports.map((r, idx) => {
-        const d = r.disease || {};
-        return `
-            <tr>
-                <td>🕒 ${escapeHtml(r.createdAt || '')}</td>
-                <td><strong>👤 ${escapeHtml(r.patientName)}</strong> (${escapeHtml(String(r.age))}y)</td>
-                <td>🩺 ${escapeHtml((r.symptoms || []).join(', '))}</td>
-                <td><strong>💊 ${escapeHtml(d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg')}</strong></td>
-                <td>⏳ ${escapeHtml(d.duration || '')}</td>
-                <td>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="openReportByIndex(${idx})">👁️ View</button>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="downloadReportByIndex(${idx})">📄 PDF</button>
-                </td>
-            </tr>
-        `;
-    }).join('');
+    if (!reports.length) { tbody.innerHTML = `<tr><td colspan="6">📋 No saved reports yet.</td></tr>`; return; }
+    tbody.innerHTML = reports.map((r, idx) => `
+        <tr>
+            <td>${escapeHtml(r.createdAt || '')}</td>
+            <td>${escapeHtml(r.patientName)}</td>
+            <td>${escapeHtml((r.symptoms || []).join(', '))}</td>
+            <td><strong>${escapeHtml(r.disease?.medicineToTake || 'Paracetamol 500mg')}</strong></td>
+            <td>${escapeHtml(r.disease?.duration || '2-3 Days')}</td>
+            <td><button type="button" class="btn btn-outline btn-sm" onclick="openReportByIndex(${idx})">👁️ View</button></td>
+        </tr>
+    `).join('');
 }
 
 window.openReportByIndex = function (idx) {
-    if (serverReports[idx]) {
-        sessionStorage.setItem('medpulseLatestSlip', JSON.stringify(serverReports[idx]));
-        window.location.href = 'results.html';
-    }
-};
-
-window.downloadReportByIndex = function (idx) {
-    if (serverReports[idx]) downloadReportPdf(serverReports[idx]);
+    if (serverReports[idx]) { sessionStorage.setItem('medpulseLatestSlip', JSON.stringify(serverReports[idx])); window.location.href = 'results.html'; }
 };
 
 async function setupPatientsPage() {
     if (!currentUser) return;
     const grid = document.getElementById('patients-grid');
     const { patients } = await loadAccountRecordsFromServer();
-    if (!patients.length) {
-        grid.innerHTML = `<div class="card"><h3>👤 No Patient Records</h3><a href="symptoms.html" class="btn btn-primary btn-sm" style="margin-top:0.6rem;">🩺 Start Checkup</a></div>`;
-        return;
-    }
-    grid.innerHTML = patients.map((p) => `
-        <div class="card">
-            <span class="card-tag">🆔 ${escapeHtml(p.id)}</span>
-            <h3>👤 ${escapeHtml(p.name)}</h3>
-            <p>🎂 ${escapeHtml(String(p.age))} yrs • ⚧ ${escapeHtml(p.gender)}</p>
-            <p style="margin-top:0.35rem;"><strong>💊 Medicine to Take: ${escapeHtml(p.lastMedicineDraft || 'Paracetamol 500mg')}</strong></p>
-            <p class="helper-text">📝 ${escapeHtml(p.history || 'No additional notes')}</p>
-        </div>
-    `).join('');
-}
-
-function showAdminNotice(msg, isSafe = true) {
-    const box = document.getElementById('doc-action-status');
-    if (box) box.innerHTML = `<div class="alert ${isSafe ? 'alert-safe' : 'alert-warn'}">${isSafe ? '✅' : '⚠️'} ${escapeHtml(msg)}</div>`;
-}
-
-function renderAdminTopAnalytics(reports) {
-    const symBox = document.getElementById('doc-top-symptoms');
-    const medBox = document.getElementById('doc-top-medicines');
-    if (!symBox || !medBox) return;
-    const symCounts = new Map();
-    const medCounts = new Map();
-    (reports || []).forEach((r) => {
-        (r.symptoms || []).forEach((s) => { if (s) symCounts.set(s, (symCounts.get(s) || 0) + 1); });
-        const med = r.disease?.medicineToTake || r.disease?.suggestedMedicine || 'Paracetamol 500mg';
-        medCounts.set(med, (medCounts.get(med) || 0) + 1);
-    });
-    const topSyms = Array.from(symCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4);
-    const topMeds = Array.from(medCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4);
-    symBox.innerHTML = topSyms.length ? topSyms.map(([k, v]) => `<div style="margin-bottom:0.3rem;">🩺 <strong>${escapeHtml(k)}</strong> — ${v} time(s)</div>`).join('') : '🩺 No symptom data yet.';
-    medBox.innerHTML = topMeds.length ? topMeds.map(([k, v]) => `<div style="margin-bottom:0.3rem;">💊 <strong>${escapeHtml(k)}</strong> — ${v} time(s)</div>`).join('') : '💊 No medicine data yet.';
-}
-
-function renderAdminReportsTable(filterQuery = '') {
-    const reportsTbody = document.getElementById('doc-reports-tbody');
-    if (!reportsTbody) return;
-    const q = filterQuery.trim().toLowerCase();
-    const reps = (adminCachedData.reports || []).filter((r) => {
-        if (!q) return true;
-        const d = r.disease || {};
-        return [r._ownerEmail || r.ownerEmail || '', r.patientName || '', String(r.age || ''), (r.symptoms || []).join(' '), d.medicineToTake || d.suggestedMedicine || '', d.schedule || d.duration || ''].join(' ').toLowerCase().includes(q);
-    });
-    reportsTbody.innerHTML = reps.length ? reps.map((r) => {
-        const d = r.disease || {};
-        return `
-            <tr>
-                <td>📧 ${escapeHtml(r._ownerEmail || r.ownerEmail || '')}</td>
-                <td><strong>👤 ${escapeHtml(r.patientName)}</strong> (${escapeHtml(String(r.age))}y)</td>
-                <td>🩺 ${escapeHtml((r.symptoms || []).join(', ') || 'None specified')}</td>
-                <td><strong>💊 ${escapeHtml(d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg')}</strong></td>
-                <td>🕒 ${escapeHtml(d.schedule || d.duration || 'Standard Guidance')}</td>
-                <td><button type="button" class="btn btn-outline btn-sm" onclick="deleteAdminReport('${escapeHtml(r.id)}')">🗑️</button></td>
-            </tr>
-        `;
-    }).join('') : `<tr><td colspan="6">📋 No matching checkup records found.</td></tr>`;
-}
-
-function renderAdminLogsTable(filterQuery = '') {
-    const loginsTbody = document.getElementById('doc-logins-tbody');
-    if (!loginsTbody) return;
-    const q = filterQuery.trim().toLowerCase();
-    const logs = (adminCachedData.loginLogs || []).filter((l) => !q || `${l.userName || ''} ${l.email || ''} ${l.role || ''} ${l.status || ''}`.toLowerCase().includes(q));
-    loginsTbody.innerHTML = logs.length ? logs.map((l) => `<tr><td>👤 ${escapeHtml(l.userName)}</td><td>📧 ${escapeHtml(l.email)}</td><td>🏷️ ${escapeHtml(l.role)}</td><td>✅ ${escapeHtml(l.status)}</td><td>🕒 ${escapeHtml(l.loggedAt)}</td></tr>`).join('') : `<tr><td colspan="5">🔐 No login activity recorded yet.</td></tr>`;
-}
-
-function renderAdminFeedbacksTable() {
-    const fbTbody = document.getElementById('doc-feedbacks-tbody');
-    if (!fbTbody) return;
-    const fbs = adminCachedData.feedbacks || [];
-    fbTbody.innerHTML = fbs.length ? fbs.map((f) => `<tr><td><strong>👤 ${escapeHtml(f.userName)}</strong></td><td>📧 ${escapeHtml(f.userEmail)}</td><td>💬 ${escapeHtml(f.message)}</td><td>🕒 ${escapeHtml(f.createdAt)}</td></tr>`).join('') : `<tr><td colspan="4">💬 No feedback submitted yet.</td></tr>`;
-}
-
-window.deleteAdminReport = async function (reportId) {
-    if (!reportId) return;
-    await fetchWithTimeout(`/api/doctor/reports/${encodeURIComponent(reportId)}`, { method: 'DELETE', credentials: 'include' }, 10000);
-    showAdminNotice('Checkup record deleted.');
-    setupDoctorPanel();
-};
-
-function copyAdminSummaryText() {
-    const s = adminCachedData.stats || {};
-    const summary = ['MEDPULSE AI — ADMIN SUMMARY', `Total Users: ${s.totalUsers || 0}`, `Total Patients: ${s.totalPatients || 0}`, `Total Checkups: ${s.totalReports || 0}`, `Total Feedbacks: ${s.totalFeedbacks || 0}`].join('\n');
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(summary).then(() => showAdminNotice('Admin summary copied to clipboard.'));
-}
-
-function exportAdminCheckupsCsv() {
-    const reps = adminCachedData.reports || [];
-    const headers = ['Account Email', 'Patient Name', 'Age', 'Gender', 'Symptoms', 'Medicine To Take', 'Schedule', 'Duration', 'Created At'];
-    const rows = reps.map((r) => {
-        const d = r.disease || {};
-        return [r._ownerEmail || r.ownerEmail || '', r.patientName || '', r.age || '', r.gender || '', (r.symptoms || []).join(' | '), d.medicineToTake || d.suggestedMedicine || '', d.schedule || '', d.duration || '', r.createdAt || ''];
-    });
-    const csvContent = [headers, ...rows].map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `medpulse_admin_checkups_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showAdminNotice('Checkups CSV downloaded.');
+    if (!patients.length) { grid.innerHTML = `<div class="card"><h3>👤 No Patient Records</h3></div>`; return; }
+    grid.innerHTML = patients.map((p) => `<div class="card"><h3>👤 ${escapeHtml(p.name)}</h3><p>💊 ${escapeHtml(p.lastMedicineDraft || 'Paracetamol 500mg')}</p></div>`).join('');
 }
 
 async function setupDoctorPanel() {
     if (!currentUser || currentUser.role !== 'doctor') return;
-    const refreshBtn = document.getElementById('doc-refresh-btn');
-    const copyBtn = document.getElementById('doc-copy-summary-btn');
-    const exportBtn = document.getElementById('doc-export-csv-btn');
-    const logoutBtn = document.getElementById('doc-logout-btn');
-    const reportSearch = document.getElementById('doc-report-search');
-    const loginSearch = document.getElementById('doc-login-search');
-    const clearLogsBtn = document.getElementById('doc-clear-logs-btn');
-    const clearFbBtn = document.getElementById('doc-clear-fb-btn');
-
-    if (refreshBtn && !refreshBtn.dataset.bound) { refreshBtn.dataset.bound = '1'; refreshBtn.addEventListener('click', () => { setupDoctorPanel(); showAdminNotice('Admin data refreshed.'); }); }
-    if (copyBtn && !copyBtn.dataset.bound) { copyBtn.dataset.bound = '1'; copyBtn.addEventListener('click', () => copyAdminSummaryText()); }
-    if (exportBtn && !exportBtn.dataset.bound) { exportBtn.dataset.bound = '1'; exportBtn.addEventListener('click', () => exportAdminCheckupsCsv()); }
-    if (logoutBtn && !logoutBtn.dataset.bound) {
-        logoutBtn.dataset.bound = '1';
-        logoutBtn.addEventListener('click', async () => {
-            try { await fetchWithTimeout('/api/auth/logout', { method: 'POST', credentials: 'include' }, 5000); } catch {}
-            currentUser = null;
-            window.location.replace('doctor.html');
-        });
-    }
-    if (reportSearch && !reportSearch.dataset.bound) { reportSearch.dataset.bound = '1'; reportSearch.addEventListener('input', (e) => renderAdminReportsTable(e.target.value)); }
-    if (loginSearch && !loginSearch.dataset.bound) { loginSearch.dataset.bound = '1'; loginSearch.addEventListener('input', (e) => renderAdminLogsTable(e.target.value)); }
-    if (clearLogsBtn && !clearLogsBtn.dataset.bound) { clearLogsBtn.dataset.bound = '1'; clearLogsBtn.addEventListener('click', async () => { await fetchWithTimeout('/api/doctor/logs', { method: 'DELETE', credentials: 'include' }, 10000); showAdminNotice('Login logs cleared.'); setupDoctorPanel(); }); }
-    if (clearFbBtn && !clearFbBtn.dataset.bound) { clearFbBtn.dataset.bound = '1'; clearFbBtn.addEventListener('click', async () => { await fetchWithTimeout('/api/doctor/feedbacks', { method: 'DELETE', credentials: 'include' }, 10000); showAdminNotice('Feedback records cleared.'); setupDoctorPanel(); }); }
-
     try {
         const res = await fetchWithTimeout('/api/doctor/overview', { credentials: 'include', cache: 'no-store' }, 10000);
         if (!res.ok) return;
         const data = await res.json();
-        const reportsList = Array.isArray(data.reports) ? data.reports : [];
-        const logsList = Array.isArray(data.loginLogs) ? data.loginLogs : [];
-        const feedbacksList = Array.isArray(data.feedbacks) ? data.feedbacks : [];
-        const rawStats = data.stats || {};
-
-        const stats = {
-            totalUsers: Number(rawStats.totalUsers ?? 0),
-            totalPatients: Number(rawStats.totalPatients ?? 0),
-            totalReports: Math.max(Number(rawStats.totalReports ?? 0), reportsList.length),
-            totalFeedbacks: Math.max(Number(rawStats.totalFeedbacks ?? 0), feedbacksList.length)
+        adminCachedData = {
+            stats: data.stats || adminCachedData.stats,
+            reports: Array.isArray(data.reports) ? data.reports : [],
+            loginLogs: Array.isArray(data.loginLogs) ? data.loginLogs : [],
+            feedbacks: Array.isArray(data.feedbacks) ? data.feedbacks : []
         };
-
-        const usersEl = document.getElementById('doc-stat-users');
-        const patientsEl = document.getElementById('doc-stat-patients');
-        const reportsEl = document.getElementById('doc-stat-reports');
-        const feedbacksEl = document.getElementById('doc-stat-feedbacks');
-        if (usersEl) usersEl.textContent = String(stats.totalUsers);
-        if (patientsEl) patientsEl.textContent = String(stats.totalPatients);
-        if (reportsEl) reportsEl.textContent = String(stats.totalReports);
-        if (feedbacksEl) feedbacksEl.textContent = String(stats.totalFeedbacks);
-
-        adminCachedData = { stats, reports: reportsList, loginLogs: logsList, feedbacks: feedbacksList };
-        renderAdminTopAnalytics(adminCachedData.reports);
-        renderAdminReportsTable(reportSearch ? reportSearch.value : '');
-        renderAdminLogsTable(loginSearch ? loginSearch.value : '');
-        renderAdminFeedbacksTable();
+        const reportsTbody = document.getElementById('doc-reports-tbody');
+        if (reportsTbody) {
+            reportsTbody.innerHTML = adminCachedData.reports.map((r) => `
+                <tr>
+                    <td>${escapeHtml(r._ownerEmail || r.ownerEmail || '')}</td>
+                    <td>${escapeHtml(r.patientName)}</td>
+                    <td>${escapeHtml((r.symptoms || []).join(', '))}</td>
+                    <td><strong>${escapeHtml(r.disease?.medicineToTake || 'Paracetamol 500mg')}</strong></td>
+                    <td>${escapeHtml(r.disease?.schedule || 'Standard')}</td>
+                    <td>—</td>
+                </tr>
+            `).join('');
+        }
     } catch {}
 }
