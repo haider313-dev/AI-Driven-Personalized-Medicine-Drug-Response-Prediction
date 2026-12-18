@@ -3,7 +3,8 @@
    - Connected to /uploads/ Datasets (Disease + Medicine + Lab)
    - Dynamic Dataset-Driven Medicine Matching (No Repetitive Fallback)
    - Report Upload Removed (Symptoms + Dataset Matching)
-   - Full Admin, Dashboard, OTP, PDF & Timeout Protection
+   - Direct Forgot Password (Email + New Password, No OTP)
+   - User Feedback Box + Full Admin Panel (Stats, Logs, Feedbacks)
    ========================================================= */
 
 const UPLOADS_BASE_PATH = 'uploads';
@@ -282,35 +283,9 @@ async function loadUploadDatasets() {
                 };
             }).filter((r) => r.name);
         }
-    } catch {
-        // Keep built-in fallback profiles
-    }
+    } catch {}
     datasetCatalog.loaded = true;
     return datasetCatalog;
-}
-
-function startVoiceCapture(onTranscript, statusEl, buttonEl) {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-        if (statusEl) statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Voice recognition is not supported in this browser.</div>`;
-        return;
-    }
-    const rec = new SpeechRec();
-    rec.lang = 'en-US';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    if (buttonEl) { buttonEl.classList.add('listening'); buttonEl.textContent = '🎙️ Listening...'; }
-    rec.onresult = (event) => onTranscript(event.results[0][0].transcript || '');
-    rec.onerror = () => {
-        if (statusEl) statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Could not capture voice clearly.</div>`;
-    };
-    rec.onend = () => {
-        if (buttonEl) {
-            buttonEl.classList.remove('listening');
-            buttonEl.textContent = buttonEl.getAttribute('data-default-label') || '🎙️ Voice Select';
-        }
-    };
-    rec.start();
 }
 
 async function fetchCurrentSession() {
@@ -396,6 +371,7 @@ function renderNavbarUserMenu() {
                 <div class="profile-popover-name">👤 ${escapeHtml(currentUser.name)}</div>
                 <div class="profile-popover-meta">📧 ${escapeHtml(currentUser.email)}</div>
                 <a href="dashboard.html" class="btn btn-outline btn-sm" style="width:100%; margin-bottom:0.45rem;">📊 Dashboard</a>
+                <button type="button" class="btn btn-outline btn-sm" id="popover-feedback-btn" style="width:100%; margin-bottom:0.45rem;">💬 Feedback</button>
                 <button type="button" class="btn btn-primary btn-sm" id="popover-logout-btn" style="width:100%;">🚪 Logout</button>
             </div>
         </div>
@@ -403,10 +379,18 @@ function renderNavbarUserMenu() {
 
     const toggleBtn = document.getElementById('avatar-toggle-btn');
     const popover = document.getElementById('profile-popover');
+    const feedbackBtn = document.getElementById('popover-feedback-btn');
     const logoutBtn = document.getElementById('popover-logout-btn');
+
     if (toggleBtn && popover) {
         toggleBtn.addEventListener('click', (e) => { e.stopPropagation(); popover.classList.toggle('open'); });
         document.addEventListener('click', (e) => { if (!popover.contains(e.target) && e.target !== toggleBtn) popover.classList.remove('open'); });
+    }
+    if (feedbackBtn) {
+        feedbackBtn.addEventListener('click', () => {
+            if (popover) popover.classList.remove('open');
+            openFeedbackModalOrScroll();
+        });
     }
     if (logoutBtn) {
         logoutBtn.addEventListener('click', async () => {
@@ -415,6 +399,110 @@ function renderNavbarUserMenu() {
             window.location.replace('login.html');
         });
     }
+}
+
+function openFeedbackModalOrScroll() {
+    const existingBox = document.getElementById('user-feedback-card');
+    if (existingBox) {
+        existingBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const ta = document.getElementById('user-feedback-message');
+        if (ta) ta.focus();
+        return;
+    }
+
+    const modal = document.createElement('div');
+    modal.id = 'medpulse-feedback-modal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+    modal.innerHTML = `
+        <div class="card" style="width:100%;max-width:460px;position:relative;">
+            <h3 style="margin-bottom:0.5rem;">💬 Send Feedback</h3>
+            <p class="text-muted" style="margin-bottom:0.75rem;">Apna feedback likhein, direct Admin Panel mein save hoga.</p>
+            <textarea id="modal-feedback-msg" class="form-control" rows="4" placeholder="Write your feedback..."></textarea>
+            <div id="modal-feedback-status" style="margin-top:0.6rem;"></div>
+            <div style="display:flex;gap:0.6rem;justify-content:flex-end;margin-top:0.9rem;">
+                <button type="button" class="btn btn-outline btn-sm" id="modal-feedback-close">Close</button>
+                <button type="button" class="btn btn-primary btn-sm" id="modal-feedback-submit">📨 Submit Feedback</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('modal-feedback-close').addEventListener('click', () => modal.remove());
+    document.getElementById('modal-feedback-submit').addEventListener('click', async () => {
+        const msg = document.getElementById('modal-feedback-msg').value.trim();
+        const statusEl = document.getElementById('modal-feedback-status');
+        if (!msg) {
+            statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Please enter feedback message.</div>`;
+            return;
+        }
+        const ok = await submitUserFeedback(msg, statusEl);
+        if (ok) {
+            setTimeout(() => modal.remove(), 900);
+        }
+    });
+}
+
+async function submitUserFeedback(message, statusEl) {
+    const payload = {
+        message,
+        feedback: message,
+        userName: currentUser?.name || 'User',
+        userEmail: currentUser?.email || ''
+    };
+    const endpoints = ['/api/feedback', '/api/doctor/feedbacks', '/api/records/feedback'];
+    for (const url of endpoints) {
+        try {
+            const res = await fetchWithTimeout(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify(payload)
+            }, 10000);
+            if (res.ok) {
+                if (statusEl) statusEl.innerHTML = `<div class="alert alert-safe">✅ Feedback submit ho gaya.</div>`;
+                return true;
+            }
+        } catch {}
+    }
+    if (statusEl) statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Feedback save nahi ho saka.</div>`;
+    return false;
+}
+
+function mountDashboardFeedbackCard() {
+    const view = document.getElementById('dashboard-view');
+    if (!view || document.getElementById('user-feedback-card')) return;
+
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.id = 'user-feedback-card';
+    card.style.marginTop = '1.5rem';
+    card.innerHTML = `
+        <h3 style="margin-bottom:0.4rem;">💬 User Feedback</h3>
+        <p class="text-muted" style="margin-bottom:0.75rem;">App ya medicine recommendations ke baray mein apna feedback bhejein.</p>
+        <div class="form-group">
+            <textarea id="user-feedback-message" class="form-control" rows="3" placeholder="Apna feedback yahan likhein..."></textarea>
+        </div>
+        <div id="user-feedback-status"></div>
+        <button type="button" class="btn btn-primary btn-sm" id="user-feedback-submit-btn">📨 Send Feedback</button>
+    `;
+    view.appendChild(card);
+
+    const btn = document.getElementById('user-feedback-submit-btn');
+    btn.addEventListener('click', async () => {
+        const ta = document.getElementById('user-feedback-message');
+        const statusEl = document.getElementById('user-feedback-status');
+        const msg = (ta?.value || '').trim();
+        if (!msg) {
+            statusEl.innerHTML = `<div class="alert alert-warn">⚠️ Pehle feedback likhein.</div>`;
+            return;
+        }
+        btn.disabled = true;
+        btn.textContent = '⏳ Sending...';
+        const ok = await submitUserFeedback(msg, statusEl);
+        if (ok && ta) ta.value = '';
+        btn.disabled = false;
+        btn.textContent = '📨 Send Feedback';
+    });
 }
 
 function handleDoctorPageAccess() {
@@ -486,7 +574,7 @@ function setupSignup() {
             feedback.innerHTML = `<div class="alert alert-warn">⚠️ Please check name, email, and password match.</div>`;
             return;
         }
-        submitBtn.disabled = true; submitBtn.textContent = '📨 Sending OTP...'; feedback.innerHTML = '';
+        submitBtn.disabled = true; submitBtn.textContent = '⏳ Creating account...'; feedback.innerHTML = '';
         try {
             const res = await fetchWithTimeout('/api/auth/signup', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
@@ -494,14 +582,18 @@ function setupSignup() {
             }, 12000);
             const data = await res.json();
             if (!res.ok) {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Unable to send OTP.')}</div>`;
+                feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Signup failed.')}</div>`;
                 submitBtn.disabled = false; submitBtn.textContent = '📩 Send OTP'; return;
             }
-            pendingSignupEmail = email;
-            if (otpBox) otpBox.style.display = 'block';
-            if (otpInput) otpInput.value = '';
-            feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent.')}</div>`;
-            submitBtn.disabled = false; submitBtn.textContent = '🔁 Resend OTP';
+            if (data.requiresOtp) {
+                pendingSignupEmail = email;
+                if (otpBox) otpBox.style.display = 'block';
+                if (otpInput) otpInput.value = '';
+                feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent.')}</div>`;
+                submitBtn.disabled = false; submitBtn.textContent = '🔁 Resend OTP';
+                return;
+            }
+            window.location.href = 'dashboard.html';
         } catch {
             feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server unavailable.</div>`;
             submitBtn.disabled = false; submitBtn.textContent = '📩 Send OTP';
@@ -541,49 +633,74 @@ function setupLogin() {
     const resetOtpFields = document.getElementById('reset-otp-fields');
     const resetOtpInput = document.getElementById('reset-otp-input');
     const confirmResetBtn = document.getElementById('confirm-reset-btn');
-    let pendingResetEmail = '';
+
+    // Direct Forgot Password: OTP fields hide/remove, Email + New Password direct show
+    if (resetOtpInput) resetOtpInput.closest('.form-group')?.remove();
+    if (sendResetOtpBtn) sendResetOtpBtn.style.display = 'none';
+    if (resetOtpFields) resetOtpFields.style.display = 'block';
+    if (confirmResetBtn) confirmResetBtn.textContent = '🔐 Update Password';
 
     if (toggleBtn && passInput) toggleBtn.addEventListener('click', () => {
         const isPwd = passInput.type === 'password';
         passInput.type = isPwd ? 'text' : 'password';
         toggleBtn.textContent = isPwd ? '🙈 Hide' : '👁️ Show';
     });
+
     if (forgotBtn && resetBox) forgotBtn.addEventListener('click', () => {
-        resetBox.style.display = resetBox.style.display === 'none' ? 'block' : 'none';
+        const nextOpen = resetBox.style.display === 'none';
+        resetBox.style.display = nextOpen ? 'block' : 'none';
+        if (nextOpen && resetOtpFields) resetOtpFields.style.display = 'block';
     });
-    if (sendResetOtpBtn) sendResetOtpBtn.addEventListener('click', async () => {
-        const email = document.getElementById('reset-email').value.trim().toLowerCase();
-        if (!email || !email.includes('@')) return;
-        sendResetOtpBtn.disabled = true; sendResetOtpBtn.textContent = '📨 Sending OTP...';
-        try {
-            const res = await fetchWithTimeout('/api/auth/forgot-password/send-otp', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                body: JSON.stringify({ email })
-            }, 12000);
-            const data = await res.json();
-            if (res.ok) {
-                pendingResetEmail = email;
-                if (resetOtpFields) resetOtpFields.style.display = 'block';
-                feedback.innerHTML = `<div class="alert alert-safe">✅ ${escapeHtml(data.message || 'OTP sent.')}</div>`;
-            } else {
-                feedback.innerHTML = `<div class="alert alert-warn">⚠️ ${escapeHtml(data.message || 'Error.')}</div>`;
-            }
-        } finally { sendResetOtpBtn.disabled = false; sendResetOtpBtn.textContent = '📩 Send Reset OTP'; }
-    });
+
     if (confirmResetBtn) confirmResetBtn.addEventListener('click', async () => {
-        const email = (document.getElementById('reset-email').value.trim().toLowerCase() || pendingResetEmail);
-        const otp = (resetOtpInput ? resetOtpInput.value : '').trim();
-        const newPassword = document.getElementById('reset-new-password').value;
-        if (!email || !otp || !newPassword) return;
-        confirmResetBtn.disabled = true; confirmResetBtn.textContent = '⏳ Updating...';
-        try {
-            const res = await fetchWithTimeout('/api/auth/reset-password', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                body: JSON.stringify({ email, otp, newPassword })
-            }, 12000);
-            const data = await res.json();
-            feedback.innerHTML = `<div class="alert ${res.ok ? 'alert-safe' : 'alert-warn'}">${escapeHtml(data.message || 'Updated.')}</div>`;
-        } finally { confirmResetBtn.disabled = false; confirmResetBtn.textContent = '🔐 Verify OTP & Reset Password'; }
+        const email = (document.getElementById('reset-email')?.value || '').trim().toLowerCase();
+        const newPassword = (document.getElementById('reset-new-password')?.value || '');
+        if (!email || !email.includes('@')) {
+            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Registered Gmail likhein.</div>`;
+            return;
+        }
+        if (!newPassword || newPassword.length < 3) {
+            feedback.innerHTML = `<div class="alert alert-warn">⚠️ Naya password kam az kam 3 characters ka ho.</div>`;
+            return;
+        }
+
+        confirmResetBtn.disabled = true;
+        confirmResetBtn.textContent = '⏳ Updating...';
+        feedback.innerHTML = '';
+
+        const endpoints = ['/api/auth/reset-password', '/api/auth/forgot-password/reset'];
+        let updated = false;
+        let lastMsg = 'Password update nahi ho saka.';
+
+        for (const url of endpoints) {
+            try {
+                const res = await fetchWithTimeout(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ email, newPassword, password: newPassword })
+                }, 12000);
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    updated = true;
+                    lastMsg = data.message || 'Password update ho gaya. Ab login karein.';
+                    break;
+                }
+                lastMsg = data.message || lastMsg;
+                if (res.status !== 404) break;
+            } catch {
+                lastMsg = 'Server unavailable.';
+            }
+        }
+
+        feedback.innerHTML = `<div class="alert ${updated ? 'alert-safe' : 'alert-warn'}">${updated ? '✅' : '⚠️'} ${escapeHtml(lastMsg)}</div>`;
+        if (updated) {
+            const emailInput = document.getElementById('login-email');
+            if (emailInput) emailInput.value = email;
+            document.getElementById('reset-new-password').value = '';
+        }
+        confirmResetBtn.disabled = false;
+        confirmResetBtn.textContent = '🔐 Update Password';
     });
 
     form.addEventListener('submit', async (e) => {
@@ -626,6 +743,8 @@ async function setupDashboard() {
     if (!currentUser) return;
     document.getElementById('dashboard-welcome').textContent = `👨‍⚕️ Welcome, ${currentUser.name}`;
     document.getElementById('dashboard-account-subtitle').textContent = `📧 ${currentUser.email}`;
+    mountDashboardFeedbackCard();
+
     const { reports } = await loadAccountRecordsFromServer();
     const testsCount = reports.filter((r) => r.disease && r.disease.requiresInvestigation).length;
     document.getElementById('stat-checkups').textContent = String(reports.length);
@@ -956,30 +1075,237 @@ async function setupPatientsPage() {
     grid.innerHTML = patients.map((p) => `<div class="card"><h3>👤 ${escapeHtml(p.name)}</h3><p>💊 ${escapeHtml(p.lastMedicineDraft || 'Paracetamol 500mg')}</p></div>`).join('');
 }
 
+function setAdminText(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+}
+
+function showAdminNotice(msg, isSafe = true) {
+    const box = document.getElementById('doc-action-status');
+    if (box) {
+        box.innerHTML = `<div class="alert ${isSafe ? 'alert-safe' : 'alert-warn'}">${isSafe ? '✅' : '⚠️'} ${escapeHtml(msg)}</div>`;
+    }
+}
+
+function renderAdminTopAnalytics(reports) {
+    const symBox = document.getElementById('doc-top-symptoms');
+    const medBox = document.getElementById('doc-top-medicines');
+    if (!symBox || !medBox) return;
+
+    const symCounts = new Map();
+    const medCounts = new Map();
+
+    (reports || []).forEach((r) => {
+        (r.symptoms || []).forEach((s) => {
+            if (s) symCounts.set(s, (symCounts.get(s) || 0) + 1);
+        });
+        const d = r.disease || {};
+        const med = d.medicineToTake || d.suggestedMedicine || d.relatedMedicine || 'Paracetamol 500mg';
+        medCounts.set(med, (medCounts.get(med) || 0) + 1);
+    });
+
+    const topSyms = Array.from(symCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topMeds = Array.from(medCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+
+    symBox.innerHTML = topSyms.length
+        ? topSyms.map(([k, v]) => `<div style="margin-bottom:0.35rem;">🩺 <strong>${escapeHtml(k)}</strong> — ${v}</div>`).join('')
+        : '🩺 Koi symptom data nahi mila.';
+
+    medBox.innerHTML = topMeds.length
+        ? topMeds.map(([k, v]) => `<div style="margin-bottom:0.35rem;">💊 <strong>${escapeHtml(k)}</strong> — ${v}</div>`).join('')
+        : '💊 Koi medicine data nahi mila.';
+}
+
+function renderAdminReportsTable(filterQuery = '') {
+    const tbody = document.getElementById('doc-reports-tbody');
+    if (!tbody) return;
+
+    const q = filterQuery.trim().toLowerCase();
+    const reps = (adminCachedData.reports || []).filter((r) => {
+        if (!q) return true;
+        const d = r.disease || {};
+        return [
+            r._ownerEmail || r.ownerEmail || '',
+            r.patientName || '',
+            String(r.age || ''),
+            (r.symptoms || []).join(' '),
+            d.medicineToTake || d.suggestedMedicine || '',
+            d.schedule || d.duration || ''
+        ].join(' ').toLowerCase().includes(q);
+    });
+
+    tbody.innerHTML = reps.length
+        ? reps.map((r) => {
+            const d = r.disease || {};
+            const med = d.medicineToTake || d.suggestedMedicine || d.relatedMedicine || 'Paracetamol 500mg';
+            const id = r.id || r._id || '';
+            return `
+                <tr>
+                    <td>📧 ${escapeHtml(r._ownerEmail || r.ownerEmail || r.email || '-')}</td>
+                    <td><strong>👤 ${escapeHtml(r.patientName || '-')}</strong> (${escapeHtml(String(r.age ?? ''))})</td>
+                    <td>🩺 ${escapeHtml((r.symptoms || []).join(', ') || 'None')}</td>
+                    <td><strong>💊 ${escapeHtml(med)}</strong></td>
+                    <td>🕒 ${escapeHtml(d.schedule || d.duration || 'Standard')}</td>
+                    <td>${id ? `<button type="button" class="btn btn-outline btn-sm" onclick="deleteAdminReport('${escapeHtml(String(id))}')">🗑️</button>` : '—'}</td>
+                </tr>
+            `;
+        }).join('')
+        : `<tr><td colspan="6">📋 Koi record nahi mila.</td></tr>`;
+}
+
+function renderAdminLogsTable(filterQuery = '') {
+    const tbody = document.getElementById('doc-logins-tbody');
+    if (!tbody) return;
+
+    const q = filterQuery.trim().toLowerCase();
+    const logs = (adminCachedData.loginLogs || []).filter((l) => {
+        if (!q) return true;
+        return `${l.userName || l.name || ''} ${l.email || ''} ${l.role || ''} ${l.status || ''}`.toLowerCase().includes(q);
+    });
+
+    tbody.innerHTML = logs.length
+        ? logs.map((l) => `
+            <tr>
+                <td>👤 ${escapeHtml(l.userName || l.name || '-')}</td>
+                <td>📧 ${escapeHtml(l.email || '-')}</td>
+                <td>🏷️ ${escapeHtml(l.role || 'user')}</td>
+                <td>✅ ${escapeHtml(l.status || 'success')}</td>
+                <td>🕒 ${escapeHtml(l.loggedAt || l.createdAt || l.timestamp || '-')}</td>
+            </tr>
+        `).join('')
+        : `<tr><td colspan="5">🔐 Koi login activity nahi mili.</td></tr>`;
+}
+
+function renderAdminFeedbacksTable() {
+    const tbody = document.getElementById('doc-feedbacks-tbody');
+    if (!tbody) return;
+
+    const fbs = adminCachedData.feedbacks || [];
+    tbody.innerHTML = fbs.length
+        ? fbs.map((f) => `
+            <tr>
+                <td><strong>👤 ${escapeHtml(f.userName || f.patientName || '-')}</strong></td>
+                <td>📧 ${escapeHtml(f.userEmail || f.email || '-')}</td>
+                <td>💬 ${escapeHtml(f.message || f.feedback || '-')}</td>
+                <td>🕒 ${escapeHtml(f.createdAt || f.date || '-')}</td>
+            </tr>
+        `).join('')
+        : `<tr><td colspan="4">💬 Koi feedback nahi mila.</td></tr>`;
+}
+
+window.deleteAdminReport = async function (reportId) {
+    if (!reportId) return;
+    try {
+        const res = await fetchWithTimeout(`/api/doctor/reports/${encodeURIComponent(reportId)}`, {
+            method: 'DELETE',
+            credentials: 'include'
+        }, 10000);
+        if (!res.ok) {
+            showAdminNotice('Record delete nahi ho saka.', false);
+            return;
+        }
+        showAdminNotice('Record delete ho gaya.');
+        await setupDoctorPanel();
+    } catch {
+        showAdminNotice('Server se rabta nahi ho saka.', false);
+    }
+};
+
 async function setupDoctorPanel() {
     if (!currentUser || currentUser.role !== 'doctor') return;
+
+    const refreshBtn = document.getElementById('doc-refresh-btn');
+    const logoutBtn = document.getElementById('doc-logout-btn');
+    const reportSearch = document.getElementById('doc-report-search');
+    const loginSearch = document.getElementById('doc-login-search');
+    const clearLogsBtn = document.getElementById('doc-clear-logs-btn');
+    const clearFbBtn = document.getElementById('doc-clear-fb-btn');
+
+    if (refreshBtn && !refreshBtn.dataset.bound) {
+        refreshBtn.dataset.bound = '1';
+        refreshBtn.addEventListener('click', async () => {
+            await setupDoctorPanel();
+            showAdminNotice('Data refresh ho gaya.');
+        });
+    }
+    if (logoutBtn && !logoutBtn.dataset.bound) {
+        logoutBtn.dataset.bound = '1';
+        logoutBtn.addEventListener('click', async () => {
+            try { await fetchWithTimeout('/api/auth/logout', { method: 'POST', credentials: 'include' }, 5000); } catch {}
+            currentUser = null;
+            window.location.replace('doctor.html');
+        });
+    }
+    if (reportSearch && !reportSearch.dataset.bound) {
+        reportSearch.dataset.bound = '1';
+        reportSearch.addEventListener('input', (e) => renderAdminReportsTable(e.target.value));
+    }
+    if (loginSearch && !loginSearch.dataset.bound) {
+        loginSearch.dataset.bound = '1';
+        loginSearch.addEventListener('input', (e) => renderAdminLogsTable(e.target.value));
+    }
+    if (clearLogsBtn && !clearLogsBtn.dataset.bound) {
+        clearLogsBtn.dataset.bound = '1';
+        clearLogsBtn.addEventListener('click', async () => {
+            await fetchWithTimeout('/api/doctor/logs', { method: 'DELETE', credentials: 'include' }, 10000);
+            showAdminNotice('Login logs clear ho gaye.');
+            await setupDoctorPanel();
+        });
+    }
+    if (clearFbBtn && !clearFbBtn.dataset.bound) {
+        clearFbBtn.dataset.bound = '1';
+        clearFbBtn.addEventListener('click', async () => {
+            await fetchWithTimeout('/api/doctor/feedbacks', { method: 'DELETE', credentials: 'include' }, 10000);
+            showAdminNotice('Feedbacks clear ho gaye.');
+            await setupDoctorPanel();
+        });
+    }
+
     try {
-        const res = await fetchWithTimeout('/api/doctor/overview', { credentials: 'include', cache: 'no-store' }, 10000);
-        if (!res.ok) return;
-        const data = await res.json();
-        adminCachedData = {
-            stats: data.stats || adminCachedData.stats,
-            reports: Array.isArray(data.reports) ? data.reports : [],
-            loginLogs: Array.isArray(data.loginLogs) ? data.loginLogs : [],
-            feedbacks: Array.isArray(data.feedbacks) ? data.feedbacks : []
-        };
-        const reportsTbody = document.getElementById('doc-reports-tbody');
-        if (reportsTbody) {
-            reportsTbody.innerHTML = adminCachedData.reports.map((r) => `
-                <tr>
-                    <td>${escapeHtml(r._ownerEmail || r.ownerEmail || '')}</td>
-                    <td>${escapeHtml(r.patientName)}</td>
-                    <td>${escapeHtml((r.symptoms || []).join(', '))}</td>
-                    <td><strong>${escapeHtml(r.disease?.medicineToTake || 'Paracetamol 500mg')}</strong></td>
-                    <td>${escapeHtml(r.disease?.schedule || 'Standard')}</td>
-                    <td>—</td>
-                </tr>
-            `).join('');
+        const res = await fetchWithTimeout('/api/doctor/overview', {
+            credentials: 'include',
+            cache: 'no-store'
+        }, 10000);
+
+        if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            showAdminNotice(`Overview API error (${res.status}): ${errText || 'Unauthorized'}`, false);
+            renderAdminLogsTable('');
+            renderAdminFeedbacksTable();
+            return;
         }
-    } catch {}
+
+        const data = await res.json();
+        const reportsList = Array.isArray(data.reports) ? data.reports : [];
+        const logsList = Array.isArray(data.loginLogs) ? data.loginLogs : (Array.isArray(data.logs) ? data.logs : []);
+        const feedbacksList = Array.isArray(data.feedbacks) ? data.feedbacks : [];
+        const rawStats = data.stats || {};
+
+        const uniquePatients = new Set(
+            reportsList.map((r) => (r.patientName || '').trim().toLowerCase()).filter(Boolean)
+        ).size;
+
+        const stats = {
+            totalUsers: Number(rawStats.totalUsers ?? data.totalUsers ?? 0),
+            totalPatients: Math.max(Number(rawStats.totalPatients ?? data.totalPatients ?? 0), uniquePatients),
+            totalReports: Math.max(Number(rawStats.totalReports ?? data.totalReports ?? 0), reportsList.length),
+            totalFeedbacks: Math.max(Number(rawStats.totalFeedbacks ?? data.totalFeedbacks ?? 0), feedbacksList.length)
+        };
+
+        setAdminText('doc-stat-users', stats.totalUsers);
+        setAdminText('doc-stat-patients', stats.totalPatients);
+        setAdminText('doc-stat-reports', stats.totalReports);
+        setAdminText('doc-stat-feedbacks', stats.totalFeedbacks);
+
+        adminCachedData = { stats, reports: reportsList, loginLogs: logsList, feedbacks: feedbacksList };
+
+        renderAdminTopAnalytics(reportsList);
+        renderAdminReportsTable(reportSearch ? reportSearch.value : '');
+        renderAdminLogsTable(loginSearch ? loginSearch.value : '');
+        renderAdminFeedbacksTable();
+    } catch {
+        showAdminNotice('Admin overview load nahi ho saka.', false);
+        renderAdminLogsTable('');
+        renderAdminFeedbacksTable();
+    }
 }
