@@ -123,8 +123,8 @@ let serverPatients = [];
 let serverReports = [];
 let activeSymptoms = new Set();
 let chosenProfileId = MEDICINE_PROFILES[0].id;
-let scannedReportFileName = '';
-let scannedReportNote = '';
+let scannedReportFileName = sessionStorage.getItem('medpulseReportFile') || '';
+let scannedReportNote = sessionStorage.getItem('medpulseReportNote') || '';
 
 let adminCachedData = {
     stats: { totalUsers: 0, totalPatients: 0, totalReports: 0, totalFeedbacks: 0 },
@@ -874,6 +874,8 @@ function setupDiagnosisFlow() {
         if (!file) {
             scannedReportFileName = '';
             scannedReportNote = '';
+            sessionStorage.removeItem('medpulseReportFile');
+            sessionStorage.removeItem('medpulseReportNote');
             scanPreview.innerHTML = '';
             return;
         }
@@ -892,9 +894,12 @@ function setupDiagnosisFlow() {
         }
 
         scannedReportFileName = file.name;
+        scannedReportNote = `Report image: ${file.name}`;
+        sessionStorage.setItem('medpulseReportFile', scannedReportFileName);
+        sessionStorage.setItem('medpulseReportNote', scannedReportNote);
+
         const reader = new FileReader();
         reader.onload = (ev) => {
-            scannedReportNote = `Report image: ${file.name}`;
             scanPreview.innerHTML = `
                 <div class="alert alert-info" style="margin-bottom:0; display:flex; align-items:center; gap:0.85rem;">
                     <img src="${ev.target.result}" alt="Report preview" style="width:52px; height:52px; object-fit:cover; border-radius:8px;">
@@ -994,6 +999,45 @@ function setupDiagnosisFlow() {
     });
 }
 
+function getReportImageMedicines() {
+    const fileInput = document.getElementById('report-image-input');
+    const liveFileName = fileInput?.files?.[0]?.name || '';
+    const fileName = String(liveFileName || scannedReportFileName || sessionStorage.getItem('medpulseReportFile') || '').toLowerCase();
+    const notes = String(document.getElementById('medical-history')?.value || '').toLowerCase();
+    const previewHasImg = Boolean(document.querySelector('#report-scan-preview img'));
+    const hasReportImage = Boolean(fileName || previewHasImg);
+
+    if (!hasReportImage) return [];
+
+    const combined = `${fileName} ${notes}`;
+    const meds = [];
+
+    if (combined.includes('electrolyte') || combined.includes('sodium') || combined.includes('potassium') || combined.includes('bun') || combined.includes('renal')) {
+        meds.push('ORS + Hydration Electrolyte Sachet');
+        meds.push('Doctor Review for Low Potassium / BUN');
+        meds.push('Oral Rehydration & Fluid Monitoring');
+        return Array.from(new Set(meds)).slice(0, 3);
+    }
+
+    if (combined.includes('hb') || combined.includes('anemia')) {
+        meds.push('Ferrous Sulfate + Folic Acid (Iron Supplement)');
+    }
+    if (combined.includes('alt') || combined.includes('sgpt') || combined.includes('liver') || combined.includes('lft')) {
+        meds.push('Hepato-Support / Liver Care Syrup');
+    }
+    if (combined.includes('wbc') || combined.includes('crp') || combined.includes('esr') || combined.includes('infection')) {
+        meds.push('ORS + Hydration Electrolyte Sachet');
+    }
+
+    if (!meds.length) {
+        meds.push('ORS + Hydration Electrolyte Sachet');
+        meds.push('Doctor Review for Low Potassium / BUN');
+        meds.push('Oral Rehydration & Fluid Monitoring');
+    }
+
+    return Array.from(new Set(meds)).slice(0, 3);
+}
+
 function getDirectMedicineForSelectedSymptoms() {
     const extra = (document.getElementById('extra-symptoms')?.value || '').toLowerCase();
     const selectedList = Array.from(activeSymptoms);
@@ -1016,7 +1060,22 @@ function getDirectMedicineForSelectedSymptoms() {
         return { ...item, score };
     }).sort((a, b) => b.score - a.score);
 
-    return scored[0] || pool[0] || MEDICINE_PROFILES[0];
+    const base = scored[0] || pool[0] || MEDICINE_PROFILES[0];
+    const reportMeds = getReportImageMedicines();
+
+    if (!reportMeds.length) {
+        return { ...base, recommendedMedicines: [base.medicineToTake] };
+    }
+
+    const combinedList = Array.from(new Set([base.medicineToTake, ...reportMeds])).slice(0, 3);
+    const fileInput = document.getElementById('report-image-input');
+    const activeFileName = fileInput?.files?.[0]?.name || scannedReportFileName || sessionStorage.getItem('medpulseReportFile') || 'uploaded report';
+    return {
+        ...base,
+        medicineToTake: combinedList.join(' + '),
+        recommendedMedicines: combinedList,
+        reportBasedNotes: `Lab report (${activeFileName}) detected; verify electrolytes, BUN, Hb, WBC/CRP, and ALT/SGPT with a doctor.`
+    };
 }
 
 function renderStep3MedicineCard() {
@@ -1025,6 +1084,9 @@ function renderStep3MedicineCard() {
 
     const extra = (document.getElementById('extra-symptoms')?.value || '').trim();
     const allSelectedSymptoms = [...Array.from(activeSymptoms), ...(extra ? [extra] : [])];
+    const medsList = Array.isArray(selected.recommendedMedicines) && selected.recommendedMedicines.length
+        ? selected.recommendedMedicines
+        : [selected.medicineToTake];
 
     document.getElementById('step3-disease-title').textContent = `💊 Medicine to Take: ${selected.medicineToTake}`;
     document.getElementById('step3-disease-note').textContent = `🩺 Selected Symptoms: ${allSelectedSymptoms.join(', ')}`;
@@ -1034,11 +1096,13 @@ function renderStep3MedicineCard() {
 
     document.getElementById('step3-prescription-card').innerHTML = `
         <div class="prescription-slip">
-            <span class="card-tag">💊 Selected Symptoms Medication</span>
+            <span class="card-tag">💊 Selected Symptoms + Lab Report Medication</span>
             <h3 style="font-size:1.5rem; margin-bottom:0.75rem;">💊 Medicine to Take: ${escapeHtml(selected.medicineToTake)}</h3>
-            <p><strong>🩺 Selected Symptoms:</strong> ${escapeHtml(allSelectedSymptoms.join(', '))}</p>
+            <p><strong>📋 Recommended List:</strong> ${escapeHtml(medsList.join(' | '))}</p>
+            <p style="margin-top:0.35rem;"><strong>🩺 Selected Symptoms:</strong> ${escapeHtml(allSelectedSymptoms.join(', '))}</p>
             <p style="margin-top:0.35rem;"><strong>⏳ Duration:</strong> ${escapeHtml(selected.duration)}</p>
             <p style="margin-top:0.35rem;"><strong>🕒 Schedule:</strong> ${escapeHtml(selected.schedule)}</p>
+            ${selected.reportBasedNotes ? `<p style="margin-top:0.35rem;"><strong>🖼️ Lab Report Note:</strong> ${escapeHtml(selected.reportBasedNotes)}</p>` : ''}
             <p style="margin-top:0.45rem;">${escapeHtml(selected.warningSigns)}</p>
         </div>
     `;
@@ -1058,6 +1122,9 @@ function buildSubmissionPayload() {
     const profile = getDirectMedicineForSelectedSymptoms();
     const prior = serverPatients.find((p) => p.name.toLowerCase() === name.toLowerCase());
     const pastHistorySummary = prior ? `Prior (${prior.id})` : 'First visit';
+    const fileInput = document.getElementById('report-image-input');
+    const fileName = fileInput?.files?.[0]?.name || scannedReportFileName || sessionStorage.getItem('medpulseReportFile') || '';
+    const noteText = fileName ? `Report image: ${fileName}` : (scannedReportNote || sessionStorage.getItem('medpulseReportNote') || '');
 
     return {
         patientId: prior ? prior.id : undefined,
@@ -1065,9 +1132,9 @@ function buildSubmissionPayload() {
         age,
         gender,
         pregnancyStatus,
-        medicalHistory: scannedReportNote ? `${medicalHistory} (${scannedReportNote})`.trim() : medicalHistory,
+        medicalHistory: noteText ? `${medicalHistory} (${noteText})`.trim() : medicalHistory,
         pastHistorySummary,
-        reportFileName: scannedReportFileName,
+        reportFileName: fileName,
         symptoms,
         assessment: {
             ...profile,
@@ -1284,6 +1351,7 @@ async function setupPrescriptionPage() {
                 Medicine to Take: ${escapeHtml(d.medicineToTake || d.suggestedMedicine || 'Paracetamol 500mg')}</h3>
                 <p><strong>⏳ Duration:</strong> ${escapeHtml(d.duration || '2-3 Days')}</p>
                 <p><strong>🕒 Schedule:</strong> ${escapeHtml(d.schedule || 'As advised')}</p>
+                ${d.reportBasedNotes ? `<p style="margin-top:0.4rem;"><strong>🖼️ Lab Report Note:</strong> ${escapeHtml(d.reportBasedNotes)}</p>` : ''}
                 <p style="margin-top:0.4rem;">${escapeHtml(d.warningSigns || '')}</p>
             </div>
 
