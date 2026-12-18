@@ -271,7 +271,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const sessionCheck = await fetchCurrentSession();
     const isUnauthorized = sessionCheck === null && currentUser === null;
 
-    // If Admin is logged in, lock navigation inside Admin Panel until Admin Logout is clicked
     if (currentUser && currentUser.role === 'doctor' && path !== 'doctor.html') {
         window.location.replace('doctor.html');
         return;
@@ -305,7 +304,6 @@ function renderNavbarUserMenu() {
     const currentFile = window.location.pathname.split('/').pop() || 'index.html';
     const slot = document.getElementById('nav-auth-slot');
 
-    // When Admin is logged in, keep Admin locked and show Admin Logout
     if (currentUser && currentUser.role === 'doctor') {
         const navList = document.querySelector('.nav-links');
         if (navList) {
@@ -407,7 +405,8 @@ function handleDoctorPageAccess() {
     const feedback = document.getElementById('doctor-login-feedback');
     const submitBtn = document.getElementById('doc-login-submit-btn');
 
-    if (docForm) {
+    if (docForm && !docForm.dataset.bound) {
+        docForm.dataset.bound = '1';
         docForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const email = document.getElementById('doc-login-email').value.trim().toLowerCase();
@@ -433,9 +432,9 @@ function handleDoctorPageAccess() {
                 }
                 currentUser = data.user;
                 renderNavbarUserMenu();
-                gateEl.style.display = 'none';
-                viewEl.style.display = 'block';
-                setupDoctorPanel();
+                if (gateEl) gateEl.style.display = 'none';
+                if (viewEl) viewEl.style.display = 'block';
+                await setupDoctorPanel();
             } catch {
                 feedback.innerHTML = `<div class="alert alert-warn">⚠️ Server is unavailable.</div>`;
                 submitBtn.disabled = false;
@@ -1397,8 +1396,7 @@ async function setupPatientsPage() {
             <h3>👤 ${escapeHtml(p.name)}</h3>
             <p>🎂 ${escapeHtml(String(p.age))} yrs • ⚧ ${escapeHtml(p.gender)}</p>
             <p style="margin-top:0.35rem;"><strong>💊 Medicine to Take: ${escapeHtml(p.lastMedicineDraft || 'Paracetamol 500mg')}</strong></p>
-            <p class="helper-text">📝 ${escapeHtml(p.history ||
-                'No additional notes')}</p>
+            <p class="helper-text">📝 ${escapeHtml(p.history || 'No additional notes')}</p>
         </div>
     `).join('');
 }
@@ -1646,21 +1644,39 @@ async function setupDoctorPanel() {
     }
 
     try {
-        const res = await fetch('/api/doctor/overview', { credentials: 'include' });
+        const res = await fetch('/api/doctor/overview', {
+            credentials: 'include',
+            cache: 'no-store'
+        });
         if (!res.ok) return;
         const data = await res.json();
-        const stats = data.stats || {};
+        const reportsList = Array.isArray(data.reports) ? data.reports : [];
+        const logsList = Array.isArray(data.loginLogs) ? data.loginLogs : [];
+        const feedbacksList = Array.isArray(data.feedbacks) ? data.feedbacks : [];
+        const rawStats = data.stats || {};
 
-        document.getElementById('doc-stat-users').textContent = String(stats.totalUsers || 0);
-        document.getElementById('doc-stat-patients').textContent = String(stats.totalPatients || 0);
-        document.getElementById('doc-stat-reports').textContent = String(stats.totalReports || 0);
-        document.getElementById('doc-stat-feedbacks').textContent = String(stats.totalFeedbacks || 0);
+        const stats = {
+            totalUsers: Number(rawStats.totalUsers ?? 0),
+            totalPatients: Number(rawStats.totalPatients ?? 0),
+            totalReports: Math.max(Number(rawStats.totalReports ?? 0), reportsList.length),
+            totalFeedbacks: Math.max(Number(rawStats.totalFeedbacks ?? 0), feedbacksList.length)
+        };
+
+        const usersEl = document.getElementById('doc-stat-users');
+        const patientsEl = document.getElementById('doc-stat-patients');
+        const reportsEl = document.getElementById('doc-stat-reports');
+        const feedbacksEl = document.getElementById('doc-stat-feedbacks');
+
+        if (usersEl) usersEl.textContent = String(stats.totalUsers);
+        if (patientsEl) patientsEl.textContent = String(stats.totalPatients);
+        if (reportsEl) reportsEl.textContent = String(stats.totalReports);
+        if (feedbacksEl) feedbacksEl.textContent = String(stats.totalFeedbacks);
 
         adminCachedData = {
             stats,
-            reports: Array.isArray(data.reports) ? data.reports : [],
-            loginLogs: Array.isArray(data.loginLogs) ? data.loginLogs : [],
-            feedbacks: Array.isArray(data.feedbacks) ? data.feedbacks : []
+            reports: reportsList,
+            loginLogs: logsList,
+            feedbacks: feedbacksList
         };
 
         renderAdminTopAnalytics(adminCachedData.reports);
