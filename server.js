@@ -20,6 +20,7 @@ const frontendDir = path.join(__dirname, 'frontend');
 const DOCTOR_EMAIL = 'shahbazhaider@gmail.com';
 const DOCTOR_PASSWORD = '128';
 
+app.set('trust proxy', 1);
 mongoose.set('bufferCommands', false);
 
 app.use(cors({ origin: true, credentials: true }));
@@ -27,7 +28,6 @@ app.use(express.json({ limit: '1.5mb' }));
 app.use(attachSession);
 app.use(express.static(frontendDir));
 
-// ---------------- LOCAL FALLBACK STORE (WHEN DB IS OFFLINE) ----------------
 const localStore = {
     users: [],
     patients: [],
@@ -40,7 +40,6 @@ function isDbReady() {
     return mongoose.connection.readyState === 1;
 }
 
-// ---------------- MONGODB CONNECTION ----------------
 async function connectMongoDB() {
     const uri = process.env.MONGO_URI || process.env.MONGODB_URI || process.env.MONGO_URL;
     if (!uri) {
@@ -55,7 +54,6 @@ async function connectMongoDB() {
     }
 }
 
-// ---------------- MONGOOSE SCHEMAS & MODELS ----------------
 function hashPassword(plainPassword, salt) {
     const actualSalt = salt || crypto.randomBytes(16).toString('hex');
     const hash = crypto.scryptSync(String(plainPassword), actualSalt, 64).toString('hex');
@@ -208,10 +206,13 @@ async function requireDoctor(req, res, next) {
             return res.status(401).json({ message: 'Authentication required.' });
         }
         const found = await findUserById(req.sessionUser.id);
-        if (!found || !isAdminUser(found)) {
+        if (found && !isAdminUser(found)) {
             return res.status(403).json({ message: 'Administrator access required.' });
         }
-        req.doctorAccount = found;
+        if (!found && req.sessionUser.role !== 'doctor') {
+            return res.status(403).json({ message: 'Administrator access required.' });
+        }
+        req.doctorAccount = found || req.sessionUser;
         next();
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -253,17 +254,22 @@ function checkRateLimit(ipKey) {
     return entry.count <= maxAttempts;
 }
 
-// ---------------- AUTH ROUTES ----------------
 app.get('/api/auth/me', async (req, res) => {
     try {
         if (!req.sessionUser) {
             return res.status(401).json({ authenticated: false, user: null });
         }
         const found = await findUserById(req.sessionUser.id);
-        if (!found) {
-            return res.status(401).json({ authenticated: false, user: null });
+        if (found) {
+            return res.json({ authenticated: true, user: toPublicUser(found) });
         }
-        return res.json({ authenticated: true, user: toPublicUser(found) });
+        const fallbackUser = {
+            id: req.sessionUser.id,
+            name: req.sessionUser.name || 'User',
+            email: String(req.sessionUser.email || '').toLowerCase(),
+            role: req.sessionUser.role || (isAdminUser(req.sessionUser) ? 'doctor' : 'patient_user')
+        };
+        return res.json({ authenticated: true, user: fallbackUser });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -311,7 +317,7 @@ app.post('/api/auth/signup', async (req, res) => {
             name: safeUser.name,
             role: safeUser.role
         });
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
 
         return res.status(201).json({ user: safeUser });
     } catch (err) {
@@ -350,7 +356,7 @@ app.post('/api/auth/login', async (req, res) => {
             name: safeUser.name,
             role: safeUser.role
         });
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
 
         return res.json({ user: safeUser });
     } catch (err) {
@@ -390,7 +396,7 @@ app.post('/api/auth/admin-login', async (req, res) => {
             name: safeUser.name,
             role: 'doctor'
         });
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
 
         return res.json({ user: safeUser });
     } catch (err) {
@@ -399,11 +405,10 @@ app.post('/api/auth/admin-login', async (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     return res.json({ message: 'Logged out.' });
 });
 
-// ---------------- RECORDS & PREDICTIONS ----------------
 app.get('/api/records', requireSession, async (req, res) => {
     try {
         const uid = req.sessionUser.id;
@@ -543,7 +548,6 @@ app.delete('/api/records', requireSession, async (req, res) => {
     }
 });
 
-// ---------------- FEEDBACK ----------------
 app.post('/api/feedback', requireSession, async (req, res) => {
     try {
         const { message, patientName } = req.body || {};
@@ -573,7 +577,6 @@ app.post('/api/feedback', requireSession, async (req, res) => {
     }
 });
 
-// ---------------- DOCTOR / ADMIN ROUTES ----------------
 app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
     try {
         if (isDbReady()) {
@@ -676,7 +679,6 @@ app.delete('/api/doctor/reports/:id', requireDoctor, async (req, res) => {
     }
 });
 
-// ---------------- SPA FALLBACK & START ----------------
 app.get('*', (req, res) => {
     res.sendFile(path.join(frontendDir, 'index.html'));
 });
