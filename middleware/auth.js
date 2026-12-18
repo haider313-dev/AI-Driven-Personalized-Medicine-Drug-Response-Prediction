@@ -99,8 +99,13 @@ function requireSession(req, res, next) {
     next();
 }
 
-function setSessionCookie(res, token) {
-    const isProd = process.env.NODE_ENV === 'production';
+function isHttpsRequest(req) {
+    if (!req) return false;
+    const proto = String(req.headers?.['x-forwarded-proto'] || '').toLowerCase();
+    return Boolean(req.secure || proto === 'https');
+}
+
+function setSessionCookie(res, token, req = null) {
     const parts = [
         `${COOKIE_NAME}=${encodeURIComponent(token)}`,
         'HttpOnly',
@@ -108,12 +113,11 @@ function setSessionCookie(res, token) {
         'SameSite=Lax',
         `Max-Age=${60 * 60 * 24}`
     ];
-    if (isProd) parts.push('Secure');
+    if (isHttpsRequest(req)) parts.push('Secure');
     res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-function clearSessionCookie(res) {
-    const isProd = process.env.NODE_ENV === 'production';
+function clearSessionCookie(res, req = null) {
     const parts = [
         `${COOKIE_NAME}=`,
         'HttpOnly',
@@ -121,7 +125,7 @@ function clearSessionCookie(res) {
         'SameSite=Lax',
         'Max-Age=0'
     ];
-    if (isProd) parts.push('Secure');
+    if (isHttpsRequest(req)) parts.push('Secure');
     res.setHeader('Set-Cookie', parts.join('; '));
 }
 
