@@ -245,16 +245,18 @@ async function fetchCurrentSession() {
             credentials: 'include',
             cache: 'no-store'
         });
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
             currentUser = null;
             return null;
+        }
+        if (!res.ok) {
+            return currentUser;
         }
         const data = await res.json();
         currentUser = data.user || null;
         return currentUser;
     } catch {
-        currentUser = null;
-        return null;
+        return currentUser;
     }
 }
 
@@ -266,7 +268,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const path = window.location.pathname.split('/').pop() || 'index.html';
     const protectedPages = ['dashboard.html', 'symptoms.html', 'results.html', 'reports.html', 'patient.html'];
 
-    await fetchCurrentSession();
+    const sessionCheck = await fetchCurrentSession();
+    const isUnauthorized = sessionCheck === null && currentUser === null;
 
     // If Admin is logged in, lock navigation inside Admin Panel until Admin Logout is clicked
     if (currentUser && currentUser.role === 'doctor' && path !== 'doctor.html') {
@@ -281,9 +284,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
     }
 
-    if (protectedPages.includes(path) && !currentUser) {
-        window.location.replace('login.html');
-        return;
+    if (protectedPages.includes(path) && isUnauthorized) {
+        const res = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).catch(() => null);
+        if (!res || res.status === 401 || res.status === 403) {
+            window.location.replace('login.html');
+            return;
+        }
     }
 
     if (document.getElementById('signup-form')) setupSignup();
@@ -1391,7 +1397,8 @@ async function setupPatientsPage() {
             <h3>👤 ${escapeHtml(p.name)}</h3>
             <p>🎂 ${escapeHtml(String(p.age))} yrs • ⚧ ${escapeHtml(p.gender)}</p>
             <p style="margin-top:0.35rem;"><strong>💊 Medicine to Take: ${escapeHtml(p.lastMedicineDraft || 'Paracetamol 500mg')}</strong></p>
-            <p class="helper-text">📝 ${escapeHtml(p.history || 'No additional notes')}</p>
+            <p class="helper-text">📝 ${escapeHtml(p.history ||
+                'No additional notes')}</p>
         </div>
     `).join('');
 }
