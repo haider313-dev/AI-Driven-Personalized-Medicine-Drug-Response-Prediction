@@ -1,11 +1,16 @@
 /* =========================================================
    MedPulse AI — Complete frontend/app.js
+   - Auto-routes /api/* to Railway backend on Vercel production
    - Connected to /uploads/ Datasets (Disease + Medicine + Lab)
    - Dynamic Dataset-Driven Medicine Matching (No Repetitive Fallback)
    - Report Upload Removed (Symptoms + Dataset Matching)
    - Direct Forgot Password (Email + New Password, No OTP)
    - User Feedback Box + Full Admin Panel (Stats, Logs, Feedbacks)
    ========================================================= */
+
+const API_BASE_URL = window.location.hostname.includes('vercel.app')
+    ? 'https://ai-driven-personalized-medicine-drug-response-pr-production.up.railway.app'
+    : '';
 
 const UPLOADS_BASE_PATH = 'uploads';
 const UPLOAD_DATASET_FILES = {
@@ -207,10 +212,13 @@ function decorateStaticNavEmojis() {
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+    const finalUrl = typeof url === 'string' && url.startsWith('/api/')
+        ? `${API_BASE_URL}${url}`
+        : url;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        return await fetch(url, { ...options, signal: controller.signal });
+        return await fetch(finalUrl, { ...options, signal: controller.signal });
     } finally {
         clearTimeout(timer);
     }
