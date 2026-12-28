@@ -20,10 +20,56 @@ const frontendDir = path.join(__dirname, 'frontend');
 const DOCTOR_EMAIL = 'shahbazhaider@gmail.com';
 const DOCTOR_PASSWORD = '128';
 
+const ALLOWED_ORIGINS = [
+    'https://ai-driven-personalized-medicine-dru.vercel.app',
+    'http://localhost:5000',
+    'http://127.0.0.1:5000',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000'
+];
+
+function isOriginAllowed(origin) {
+    if (!origin) return true;
+    if (ALLOWED_ORIGINS.includes(origin)) return true;
+    try {
+        const parsed = new URL(origin);
+        return parsed.hostname.endsWith('.vercel.app');
+    } catch {
+        return false;
+    }
+}
+
+const corsOptions = {
+    origin(origin, callback) {
+        if (isOriginAllowed(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error('Not allowed by CORS policy.'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+};
+
 app.set('trust proxy', 1);
 mongoose.set('bufferCommands', false);
 
-app.use(cors({ origin: true, credentials: true }));
+app.use(cors(corsOptions));
+app.use((req, res, next) => {
+    if (req.method === 'OPTIONS') {
+        const origin = req.headers.origin;
+        if (isOriginAllowed(origin)) {
+            res.setHeader('Access-Control-Allow-Origin', origin || '*');
+            res.setHeader('Vary', 'Origin');
+            res.setHeader('Access-Control-Allow-Credentials', 'true');
+            res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With');
+        }
+        return res.sendStatus(204);
+    }
+    return next();
+});
+
 app.use(express.json({ limit: '1.5mb' }));
 app.use(attachSession);
 app.use(express.static(frontendDir));
