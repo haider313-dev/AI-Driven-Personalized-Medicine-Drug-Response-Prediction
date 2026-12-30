@@ -7,9 +7,13 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <div class="hospital-topbar">
+        <span>MedPulse General &amp; Triage Center</span>
+        <span>Visit Summary &amp; Review Slip</span>
+    </div>
     <nav class="navbar">
         <a href="index.html" class="brand">
-            <span class="brand-dot"></span>
+            <span class="brand-cross"></span>
             <span>MedPulse<span class="brand-accent">AI</span></span>
         </a>
         <div class="nav-right">
@@ -17,7 +21,7 @@
                 <li><a href="index.html">Home</a></li>
                 <li><a href="dashboard.html">Dashboard</a></li>
                 <li><a href="symptoms.html">Checkup</a></li>
-                <li><a href="results.html" class="active">Prescription Slip</a></li>
+                <li><a href="results.html" class="active">Slip</a></li>
                 <li><a href="reports.html">Reports</a></li>
                 <li><a href="patient.html">Patients</a></li>
             </ul>
@@ -31,11 +35,12 @@
                 <div>
                     <span class="card-tag">Clinician Review Draft</span>
                     <h2>Visit Summary &amp; Review Slip</h2>
-                    <p>Preliminary triage notes, warning signs, and clinician-verification status—not a standalone medical prescription.</p>
+                    <p>Patient identity, symptoms, scheduled medications, and treatment duration.</p>
                 </div>
                 <div class="hero-actions" style="justify-content:flex-start;">
+                    <button type="button" class="btn btn-primary btn-sm" id="download-slip-pdf-btn">Download as PDF</button>
                     <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save PDF</button>
-                    <a href="symptoms.html" class="btn btn-primary btn-sm">+ New Checkup</a>
+                    <a href="symptoms.html" class="btn btn-outline btn-sm">New Checkup</a>
                 </div>
             </div>
         </div>
@@ -54,7 +59,19 @@
             <a href="reports.html" class="btn btn-outline">View All Reports</a>
             <a href="patient.html" class="btn btn-outline">Patient Records</a>
             <a href="dashboard.html" class="btn btn-outline">Back to Dashboard</a>
+            <button type="button" class="btn btn-primary" id="toggle-feedback-btn">Give Feedback</button>
         </div>
+
+        <section class="card no-print" id="feedback-box-section" style="display:none; margin-top:1.25rem;">
+            <span class="card-tag">Patient Feedback</span>
+            <h3>Share Your Feedback</h3>
+            <div id="feedback-submit-status"></div>
+            <div class="form-group" style="margin-top:0.65rem;">
+                <label for="user-feedback-text">Feedback Message</label>
+                <textarea id="user-feedback-text" class="form-control" placeholder="Write your experience, suggestion, or issue here..."></textarea>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="submit-user-feedback-btn">Submit Feedback</button>
+        </section>
     </main>
 
     <script src="app.js"></script>
