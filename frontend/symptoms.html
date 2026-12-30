@@ -9,7 +9,7 @@
 <body>
     <div class="hospital-topbar">
         <span>🏥 MedPulse General &amp; Triage Center</span>
-        <span>👨‍⚕️ Clinical &amp; Voice Checkup</span>
+        <span>👨‍⚕️ Clinical Checkup</span>
     </div>
     <nav class="navbar">
         <a href="index.html" class="brand">
@@ -31,30 +31,21 @@
 
     <main class="container" id="symptoms-view">
         <div class="page-header">
-            <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem;">
-                <div>
-                    <span class="card-tag">🩺 Clinical Checkup</span>
-                    <h2>👨‍⚕️ Guided Patient Checkup</h2>
-                    <p>1️⃣ Patient Info → 2️⃣ Symptoms &amp; Voice → 3️⃣ Suggested Medicine</p>
-                </div>
-                <div class="hero-actions" style="justify-content:flex-start;">
-                    <button type="button" class="voice-btn" id="voice-command-btn" data-default-label="🎙️ Voice Select">🎙️ Voice Select</button>
-                    <button type="button" class="voice-btn" id="voice-dictate-btn" data-default-label="🎤 Voice Extra Notes">🎤 Voice Extra Notes</button>
-                </div>
-            </div>
+            <span class="card-tag">🩺 Clinical Checkup</span>
+            <h2>👨‍⚕️ Guided Patient Checkup</h2>
+            <p>1️⃣ Patient Info → 2️⃣ Symptoms &amp; Allergies → 3️⃣ Medicine, Tests &amp; Doctor Panel</p>
         </div>
 
         <div class="connected-stepper" aria-label="Checkup steps">
-            <button type="button" class="step-node active" id="step-dot-1" title="Step 1: Patient Info">1</button>
+            <button type="button" class="step-node active" id="step-dot-1">1</button>
             <div class="step-connector" id="step-line-1"></div>
-            <button type="button" class="step-node" id="step-dot-2" title="Step 2: Symptoms & Report">2</button>
+            <button type="button" class="step-node" id="step-dot-2">2</button>
             <div class="step-connector" id="step-line-2"></div>
-            <button type="button" class="step-node" id="step-dot-3" title="Step 3: Suggested Medicine">3</button>
+            <button type="button" class="step-node" id="step-dot-3">3</button>
         </div>
 
         <div id="flow-alert" aria-live="polite"></div>
 
-        <!-- Step 1: Patient Info -->
         <section id="step-panel-1" class="form-panel">
             <span class="card-tag">👤 Step 1 of 3</span>
             <h3 style="font-size:1.25rem; margin-bottom:1rem;">👤 Patient Details</h3>
@@ -93,8 +84,13 @@
             </div>
 
             <div class="form-group">
-                <label for="medical-history">📝 Past History / Allergies</label>
-                <textarea id="medical-history" class="form-control" placeholder="Enter allergies, past conditions, or current medicines..."></textarea>
+                <label for="patient-allergies">⚠️ Allergies (Drug / Food / Dust)</label>
+                <input type="text" id="patient-allergies" class="form-control" placeholder="e.g. Penicillin, Aspirin, Ibuprofen...">
+            </div>
+
+            <div class="form-group">
+                <label for="medical-history">📝 Past History / Previous Checkups</label>
+                <textarea id="medical-history" class="form-control" placeholder="Enter past conditions, surgeries, or medicines..."></textarea>
             </div>
 
             <div style="display:flex; justify-content:flex-end;">
@@ -102,11 +98,9 @@
             </div>
         </section>
 
-        <!-- Step 2: Symptoms & Report Image -->
         <section id="step-panel-2" class="form-panel" style="display:none;">
             <span class="card-tag">🩺 Step 2 of 3</span>
-            <h3 style="font-size:1.25rem; margin-bottom:0.35rem;">🩺 Select Symptoms &amp; Voice</h3>
-            <p class="helper-text" style="margin-bottom:1rem;">🎙️ Bol kar symptom select karein — jo chip mein milega woh select hoga, aur baqi words (jaise "motion") neeche extra box mein aa jayein ge.</p>
+            <h3 style="font-size:1.25rem; margin-bottom:0.35rem;">🩺 Select Symptoms</h3>
 
             <div class="form-group">
                 <label>🩺 Symptoms</label>
@@ -114,32 +108,20 @@
             </div>
 
             <div class="form-group">
-                <label for="extra-symptoms">➕ Extra / Voice Added Symptoms</label>
-                <input type="text" id="extra-symptoms" class="form-control" placeholder="e.g. motion, throat pain, 2 days...">
-            </div>
-
-            <div class="form-group">
-                <label for="report-image-input">📄 Lab Report Image (Optional — JPEG, PNG, WebP)</label>
-                <input type="file" id="report-image-input" class="form-control" accept="image/jpeg,image/png,image/webp">
-                <div id="report-scan-preview" style="margin-top:0.75rem;"></div>
+                <label for="extra-symptoms">➕ Extra / Uncovered Symptoms</label>
+                <input type="text" id="extra-symptoms" class="form-control" placeholder="e.g. surgery pain, severe migraine...">
             </div>
 
             <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.8rem;">
                 <button type="button" class="btn btn-outline" id="back-to-step-1-btn">← Back</button>
-                <button type="button" class="btn btn-primary" id="to-step-3-btn">Next: Suggested Medicine →</button>
+                <button type="button" class="btn btn-primary" id="to-step-3-btn">Next: Plan &amp; Doctor Panel →</button>
             </div>
         </section>
 
-        <!-- Step 3: Suggested Medicine -->
         <section id="step-panel-3" class="form-panel" style="display:none;">
             <span class="card-tag">💊 Step 3 of 3</span>
-            <h3 style="font-size:1.3rem; margin-bottom:0.35rem;" id="step3-disease-title">💊 Suggested Medicine</h3>
+            <h3 style="font-size:1.3rem; margin-bottom:0.35rem;" id="step3-disease-title">💊 Suggested Plan</h3>
             <p class="helper-text" id="step3-disease-note" style="margin-bottom:1.1rem;"></p>
-
-            <div class="form-group">
-                <label>🩺 Related Options</label>
-                <div class="grid-2" id="step3-other-diseases"></div>
-            </div>
 
             <div id="step3-prescription-card"></div>
 
