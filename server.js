@@ -20,56 +20,10 @@ const frontendDir = path.join(__dirname, 'frontend');
 const DOCTOR_EMAIL = 'shahbazhaider@gmail.com';
 const DOCTOR_PASSWORD = '128';
 
-const ALLOWED_ORIGINS = [
-    'https://ai-driven-personalized-medicine-dru.vercel.app',
-    'http://localhost:5000',
-    'http://127.0.0.1:5000',
-    'http://localhost:3000',
-    'http://127.0.0.1:3000'
-];
-
-function isOriginAllowed(origin) {
-    if (!origin) return true;
-    if (ALLOWED_ORIGINS.includes(origin)) return true;
-    try {
-        const parsed = new URL(origin);
-        return parsed.hostname.endsWith('.vercel.app');
-    } catch {
-        return false;
-    }
-}
-
-const corsOptions = {
-    origin(origin, callback) {
-        if (isOriginAllowed(origin)) {
-            return callback(null, true);
-        }
-        return callback(new Error('Not allowed by CORS policy.'));
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
-};
-
 app.set('trust proxy', 1);
 mongoose.set('bufferCommands', false);
 
-app.use(cors(corsOptions));
-app.use((req, res, next) => {
-    if (req.method === 'OPTIONS') {
-        const origin = req.headers.origin;
-        if (isOriginAllowed(origin)) {
-            res.setHeader('Access-Control-Allow-Origin', origin || '*');
-            res.setHeader('Vary', 'Origin');
-            res.setHeader('Access-Control-Allow-Credentials', 'true');
-            res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-            res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With');
-        }
-        return res.sendStatus(204);
-    }
-    return next();
-});
-
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '1.5mb' }));
 app.use(attachSession);
 app.use(express.static(frontendDir));
@@ -79,7 +33,8 @@ const localStore = {
     patients: [],
     predictions: [],
     loginLogs: [],
-    feedbacks: []
+    feedbacks: [],
+    appointments: []
 };
 
 function isDbReady() {
@@ -130,6 +85,7 @@ const patientRecordSchema = new mongoose.Schema({
     gender: { type: String, default: '' },
     pregnancyStatus: { type: String, default: '' },
     medicalHistory: { type: String, default: '' },
+    allergies: { type: String, default: '' },
     reportFileName: { type: String, default: '' },
     lastCondition: { type: String, default: '' },
     lastMedicineDraft: { type: String, default: '' },
@@ -147,6 +103,9 @@ const predictionRecordSchema = new mongoose.Schema({
     gender: { type: String, default: '' },
     pregnancyStatus: { type: String, default: '' },
     medicalHistory: { type: String, default: '' },
+    allergies: { type: String, default: '' },
+    pastCheckups: { type: Array, default: [] },
+    suggestedTests: { type: [String], default: [] },
     symptoms: { type: [String], default: [] },
     disease: { type: mongoose.Schema.Types.Mixed, default: {} },
     ownerEmail: { type: String, default: '' },
@@ -173,11 +132,31 @@ const feedbackSchema = new mongoose.Schema({
     createdAt: { type: String, default: () => new Date().toISOString() }
 });
 
+const appointmentSchema = new mongoose.Schema({
+    id: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    userEmail: { type: String, default: '' },
+    patientName: { type: String, required: true },
+    age: { type: mongoose.Schema.Types.Mixed, default: '' },
+    gender: { type: String, default: '' },
+    pregnancyStatus: { type: String, default: '' },
+    allergies: { type: String, default: '' },
+    symptoms: { type: [String], default: [] },
+    doctorName: { type: String, required: true },
+    specialty: { type: String, default: '' },
+    location: { type: String, default: '' },
+    timing: { type: String, default: '' },
+    smsMessage: { type: String, required: true },
+    status: { type: String, default: 'Pending' },
+    createdAt: { type: String, default: () => new Date().toISOString() }
+});
+
 const UserModel = mongoose.models.User || mongoose.model('User', userSchema);
 const PatientModel = mongoose.models.Patient || mongoose.model('Patient', patientRecordSchema);
 const PredictionModel = mongoose.models.Prediction || mongoose.model('Prediction', predictionRecordSchema);
 const LoginLogModel = mongoose.models.LoginLog || mongoose.model('LoginLog', loginLogSchema);
 const FeedbackModel = mongoose.models.Feedback || mongoose.model('Feedback', feedbackSchema);
+const AppointmentModel = mongoose.models.Appointment || mongoose.model('Appointment', appointmentSchema);
 
 const loginAttempts = new Map();
 
@@ -225,23 +204,17 @@ async function ensureAdminSeeded() {
 }
 
 async function findUserById(userId) {
-    if (isDbReady()) {
-        return await UserModel.findOne({ id: userId });
-    }
+    if (isDbReady()) return await UserModel.findOne({ id: userId });
     return localStore.users.find((u) => u.id === userId) || null;
 }
 
 async function findUserByEmail(email) {
-    if (isDbReady()) {
-        return await UserModel.findOne({ email });
-    }
+    if (isDbReady()) return await UserModel.findOne({ email });
     return localStore.users.find((u) => u.email === email) || null;
 }
 
 async function createUserRecord(doc) {
-    if (isDbReady()) {
-        return await UserModel.create(doc);
-    }
+    if (isDbReady()) return await UserModel.create(doc);
     localStore.users.push(doc);
     return doc;
 }
@@ -275,11 +248,8 @@ async function recordLoginEvent(user, status) {
         loggedAt: new Date().toISOString()
     };
     try {
-        if (isDbReady()) {
-            await LoginLogModel.create(logDoc);
-        } else {
-            localStore.loginLogs.unshift(logDoc);
-        }
+        if (isDbReady()) await LoginLogModel.create(logDoc);
+        else localStore.loginLogs.unshift(logDoc);
     } catch (err) {
         console.error('Login log save error:', err.message);
         localStore.loginLogs.unshift(logDoc);
@@ -302,37 +272,30 @@ function checkRateLimit(ipKey) {
 
 app.get('/api/auth/me', async (req, res) => {
     try {
-        if (!req.sessionUser) {
-            return res.status(401).json({ authenticated: false, user: null });
-        }
+        if (!req.sessionUser) return res.status(401).json({ authenticated: false, user: null });
         const found = await findUserById(req.sessionUser.id);
-        if (found) {
-            return res.json({ authenticated: true, user: toPublicUser(found) });
-        }
-        const fallbackUser = {
-            id: req.sessionUser.id,
-            name: req.sessionUser.name || 'User',
-            email: String(req.sessionUser.email || '').toLowerCase(),
-            role: req.sessionUser.role || (isAdminUser(req.sessionUser) ? 'doctor' : 'patient_user')
-        };
-        return res.json({ authenticated: true, user: fallbackUser });
+        if (found) return res.json({ authenticated: true, user: toPublicUser(found) });
+        return res.json({
+            authenticated: true,
+            user: {
+                id: req.sessionUser.id,
+                name: req.sessionUser.name || 'User',
+                email: String(req.sessionUser.email || '').toLowerCase(),
+                role: req.sessionUser.role || (isAdminUser(req.sessionUser) ? 'doctor' : 'patient_user')
+            }
+        });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
 });
 
+// Direct signup (NO OTP)
 app.post('/api/auth/signup', async (req, res) => {
     try {
         const { name, email, password } = req.body || {};
-        if (!name || String(name).trim().length < 2) {
-            return res.status(400).json({ message: 'Valid name is required.' });
-        }
-        if (!email || !String(email).includes('@')) {
-            return res.status(400).json({ message: 'Valid email is required.' });
-        }
-        if (!password || String(password).length < 3) {
-            return res.status(400).json({ message: 'Password must be at least 3 characters.' });
-        }
+        if (!name || String(name).trim().length < 2) return res.status(400).json({ message: 'Valid name is required.' });
+        if (!email || !String(email).includes('@')) return res.status(400).json({ message: 'Valid email is required.' });
+        if (!password || String(password).length < 3) return res.status(400).json({ message: 'Password must be at least 3 characters.' });
 
         const cleanName = String(name).trim();
         const cleanEmail = String(email).trim().toLowerCase();
@@ -342,9 +305,7 @@ app.post('/api/auth/signup', async (req, res) => {
         }
 
         const existing = await findUserByEmail(cleanEmail);
-        if (existing) {
-            return res.status(409).json({ message: 'An account with this email already exists.' });
-        }
+        if (existing) return res.status(409).json({ message: 'An account with this email already exists.' });
 
         const created = await createUserRecord({
             id: `USR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -364,8 +325,31 @@ app.post('/api/auth/signup', async (req, res) => {
             role: safeUser.role
         });
         setSessionCookie(res, token, req);
-
         return res.status(201).json({ user: safeUser });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+});
+
+// Direct password reset (NO OTP)
+app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const newPassword = String(req.body?.newPassword || req.body?.password || '');
+        if (!email || !email.includes('@')) return res.status(400).json({ message: 'Valid email is required.' });
+        if (newPassword.length < 3) return res.status(400).json({ message: 'Password must be at least 3 characters.' });
+        if (email === DOCTOR_EMAIL) return res.status(403).json({ message: 'Admin password cannot be reset here.' });
+
+        const newHash = hashPassword(newPassword);
+        if (isDbReady()) {
+            const updated = await UserModel.findOneAndUpdate({ email }, { $set: { passwordHash: newHash } }, { new: true });
+            if (!updated) return res.status(404).json({ message: 'Account not found.' });
+        } else {
+            const u = localStore.users.find((x) => x.email === email);
+            if (!u) return res.status(404).json({ message: 'Account not found.' });
+            u.passwordHash = newHash;
+        }
+        return res.json({ message: 'Password updated successfully.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -374,14 +358,10 @@ app.post('/api/auth/signup', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
     try {
         const rateKey = `${req.ip || 'local'}:${String(req.body?.email || '').toLowerCase()}`;
-        if (!checkRateLimit(rateKey)) {
-            return res.status(429).json({ message: 'Too many login attempts. Please try again later.' });
-        }
+        if (!checkRateLimit(rateKey)) return res.status(429).json({ message: 'Too many login attempts.' });
 
         const { email, password } = req.body || {};
-        if (!email || !password) {
-            return res.status(400).json({ message: 'Email and password are required.' });
-        }
+        if (!email || !password) return res.status(400).json({ message: 'Email and password are required.' });
 
         const cleanEmail = String(email).trim().toLowerCase();
         if (cleanEmail === DOCTOR_EMAIL) {
@@ -403,7 +383,6 @@ app.post('/api/auth/login', async (req, res) => {
             role: safeUser.role
         });
         setSessionCookie(res, token, req);
-
         return res.json({ user: safeUser });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -413,13 +392,10 @@ app.post('/api/auth/login', async (req, res) => {
 app.post('/api/auth/admin-login', async (req, res) => {
     try {
         const rateKey = `admin:${req.ip || 'local'}:${String(req.body?.email || '').toLowerCase()}`;
-        if (!checkRateLimit(rateKey)) {
-            return res.status(429).json({ message: 'Too many login attempts. Please try again later.' });
-        }
+        if (!checkRateLimit(rateKey)) return res.status(429).json({ message: 'Too many login attempts.' });
 
         const { email, password } = req.body || {};
         const cleanEmail = String(email || '').trim().toLowerCase();
-
         if (cleanEmail !== DOCTOR_EMAIL || String(password || '') !== DOCTOR_PASSWORD) {
             return res.status(401).json({ message: 'Invalid admin credentials.' });
         }
@@ -429,9 +405,7 @@ app.post('/api/auth/admin-login', async (req, res) => {
             await ensureAdminSeeded();
             adminUser = await findUserByEmail(DOCTOR_EMAIL);
         }
-        if (!adminUser) {
-            return res.status(404).json({ message: 'Admin account not found.' });
-        }
+        if (!adminUser) return res.status(404).json({ message: 'Admin account not found.' });
 
         const safeUser = toPublicUser(adminUser);
         await recordLoginEvent(safeUser, 'Admin Logged In');
@@ -443,7 +417,6 @@ app.post('/api/auth/admin-login', async (req, res) => {
             role: 'doctor'
         });
         setSessionCookie(res, token, req);
-
         return res.json({ user: safeUser });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -459,13 +432,18 @@ app.get('/api/records', requireSession, async (req, res) => {
     try {
         const uid = req.sessionUser.id;
         if (isDbReady()) {
-            const patients = await PatientModel.find({ userId: uid }).sort({ _id: -1 }).limit(50).lean();
-            const reports = await PredictionModel.find({ userId: uid }).sort({ _id: -1 }).limit(100).lean();
-            return res.json({ patients, reports });
+            const [patients, reports, appointments] = await Promise.all([
+                PatientModel.find({ userId: uid }).sort({ _id: -1 }).limit(50).lean(),
+                PredictionModel.find({ userId: uid }).sort({ _id: -1 }).limit(100).lean(),
+                AppointmentModel.find({ userId: uid }).sort({ _id: -1 }).limit(50).lean()
+            ]);
+            return res.json({ patients, reports, appointments });
         }
-        const patients = localStore.patients.filter((p) => p.userId === uid).slice(0, 50);
-        const reports = localStore.predictions.filter((r) => r.userId === uid).slice(0, 100);
-        return res.json({ patients, reports });
+        return res.json({
+            patients: localStore.patients.filter((p) => p.userId === uid).slice(0, 50),
+            reports: localStore.predictions.filter((r) => r.userId === uid).slice(0, 100),
+            appointments: localStore.appointments.filter((a) => a.userId === uid).slice(0, 50)
+        });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -485,28 +463,15 @@ app.post('/api/predict', requireSession, async (req, res) => {
             }
         }
 
-        const patientId = matchedPatient
-            ? matchedPatient.id
-            : `PAT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-
-        const medicineToTake =
-            body.assessment?.medicineToTake ||
-            body.assessment?.suggestedMedicine ||
-            'Paracetamol 500mg';
-        const relatedMedicine =
-            body.assessment?.relatedMedicine ||
-            body.assessment?.title ||
-            'General Relief';
+        const patientId = matchedPatient ? matchedPatient.id : `PAT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const medicineToTake = body.assessment?.medicineToTake || body.assessment?.suggestedMedicine || 'No Direct Medicine (Doctor Review Required)';
+        const relatedMedicine = body.assessment?.relatedMedicine || body.assessment?.title || 'Symptom Evaluation';
 
         const numericAge = Number(body.age);
         const ageCategory =
             body.ageCategory ||
-            (!Number.isNaN(numericAge) && numericAge > 0
-                ? numericAge < 13
-                    ? 'Child'
-                    : numericAge < 60
-                    ? 'Adult'
-                    : 'Senior'
+            (!Number.isNaN(numericAge) && numericAge >= 0
+                ? numericAge < 13 ? 'Child' : numericAge < 60 ? 'Adult' : 'Older Adult'
                 : 'General');
 
         const patientPayload = {
@@ -518,6 +483,7 @@ app.post('/api/predict', requireSession, async (req, res) => {
             gender: body.gender || '',
             pregnancyStatus: body.pregnancyStatus || '',
             medicalHistory: body.medicalHistory || '',
+            allergies: body.allergies || '',
             reportFileName: body.reportFileName || '',
             lastCondition: relatedMedicine,
             lastMedicineDraft: medicineToTake,
@@ -533,11 +499,8 @@ app.post('/api/predict', requireSession, async (req, res) => {
             );
         } else {
             const idx = localStore.patients.findIndex((p) => p.userId === uid && p.id === patientId);
-            if (idx >= 0) {
-                localStore.patients[idx] = patientPayload;
-            } else {
-                localStore.patients.unshift(patientPayload);
-            }
+            if (idx >= 0) localStore.patients[idx] = patientPayload;
+            else localStore.patients.unshift(patientPayload);
         }
 
         const predictionPayload = {
@@ -550,6 +513,9 @@ app.post('/api/predict', requireSession, async (req, res) => {
             gender: patientPayload.gender,
             pregnancyStatus: patientPayload.pregnancyStatus,
             medicalHistory: patientPayload.medicalHistory,
+            allergies: patientPayload.allergies,
+            pastCheckups: Array.isArray(body.pastCheckups) ? body.pastCheckups : [],
+            suggestedTests: Array.isArray(body.suggestedTests) ? body.suggestedTests : [],
             symptoms: Array.isArray(body.symptoms) ? body.symptoms : [],
             disease: {
                 ...(body.assessment || {}),
@@ -564,17 +530,67 @@ app.post('/api/predict', requireSession, async (req, res) => {
 
         if (isDbReady()) {
             const savedPrediction = await PredictionModel.create(predictionPayload);
-            return res.status(201).json({
-                patient: patientPayload,
-                prediction: savedPrediction.toObject()
-            });
+            return res.status(201).json({ patient: patientPayload, prediction: savedPrediction.toObject() });
         }
 
         localStore.predictions.unshift(predictionPayload);
-        return res.status(201).json({
-            patient: patientPayload,
-            prediction: predictionPayload
-        });
+        return res.status(201).json({ patient: patientPayload, prediction: predictionPayload });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+});
+
+// Appointment booking -> MongoDB
+app.post('/api/appointments', requireSession, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const doctorName = String(body.doctorName || '').trim();
+        const patientName = String(body.patientName || req.sessionUser.name || 'Patient').trim();
+        if (!doctorName) return res.status(400).json({ message: 'Doctor selection is required.' });
+
+        const smsMessage =
+            String(body.smsMessage || '').trim() ||
+            `Appointment SMS: Patient ${patientName} (${body.age || '-'} yrs, ${body.gender || '-'}) requested appointment with ${doctorName} (${body.location || ''}, ${body.timing || ''}). Symptoms: ${(body.symptoms || []).join(', ')}. Allergies: ${body.allergies || 'None'}.`;
+
+        const appt = {
+            id: `APT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            userId: req.sessionUser.id,
+            userEmail: req.sessionUser.email || '',
+            patientName,
+            age: body.age ?? '',
+            gender: body.gender || '',
+            pregnancyStatus: body.pregnancyStatus || '',
+            allergies: body.allergies || '',
+            symptoms: Array.isArray(body.symptoms) ? body.symptoms : [],
+            doctorName,
+            specialty: String(body.specialty || '').trim(),
+            location: String(body.location || '').trim(),
+            timing: String(body.timing || '').trim(),
+            smsMessage,
+            status: 'Booked',
+            createdAt: new Date().toISOString()
+        };
+
+        if (isDbReady()) {
+            const saved = await AppointmentModel.create(appt);
+            return res.status(201).json({ appointment: saved.toObject() });
+        }
+
+        localStore.appointments.unshift(appt);
+        return res.status(201).json({ appointment: appt });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+});
+
+app.get('/api/appointments', requireSession, async (req, res) => {
+    try {
+        const uid = req.sessionUser.id;
+        if (isDbReady()) {
+            const rows = await AppointmentModel.find({ userId: uid }).sort({ _id: -1 }).lean();
+            return res.json({ appointments: rows });
+        }
+        return res.json({ appointments: localStore.appointments.filter((a) => a.userId === uid) });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -583,11 +599,8 @@ app.post('/api/predict', requireSession, async (req, res) => {
 app.delete('/api/records', requireSession, async (req, res) => {
     try {
         const uid = req.sessionUser.id;
-        if (isDbReady()) {
-            await PredictionModel.deleteMany({ userId: uid });
-        } else {
-            localStore.predictions = localStore.predictions.filter((r) => r.userId !== uid);
-        }
+        if (isDbReady()) await PredictionModel.deleteMany({ userId: uid });
+        else localStore.predictions = localStore.predictions.filter((r) => r.userId !== uid);
         return res.json({ message: 'Reports cleared for your account.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -598,9 +611,7 @@ app.post('/api/feedback', requireSession, async (req, res) => {
     try {
         const { message, patientName } = req.body || {};
         const cleanMsg = String(message || '').trim();
-        if (!cleanMsg) {
-            return res.status(400).json({ message: 'Please enter feedback text.' });
-        }
+        if (!cleanMsg) return res.status(400).json({ message: 'Please enter feedback text.' });
 
         const item = {
             id: `FB-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -615,7 +626,6 @@ app.post('/api/feedback', requireSession, async (req, res) => {
             const created = await FeedbackModel.create(item);
             return res.status(201).json({ feedback: created.toObject() });
         }
-
         localStore.feedbacks.unshift(item);
         return res.status(201).json({ feedback: item });
     } catch (err) {
@@ -626,16 +636,16 @@ app.post('/api/feedback', requireSession, async (req, res) => {
 app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
     try {
         if (isDbReady()) {
-            const [usersList, patientsList, reportsList, logsList, feedbacksList] = await Promise.all([
+            const [usersList, patientsList, reportsList, logsList, feedbacksList, appointmentsList] = await Promise.all([
                 UserModel.find().lean(),
                 PatientModel.find().lean(),
                 PredictionModel.find().sort({ _id: -1 }).lean(),
                 LoginLogModel.find().sort({ _id: -1 }).limit(200).lean(),
-                FeedbackModel.find().sort({ _id: -1 }).limit(200).lean()
+                FeedbackModel.find().sort({ _id: -1 }).limit(200).lean(),
+                AppointmentModel.find().sort({ _id: -1 }).limit(200).lean()
             ]);
 
             const userMap = new Map(usersList.map((u) => [u.id, u]));
-
             const allReports = reportsList.map((rep) => {
                 const owner = userMap.get(rep.userId);
                 return {
@@ -651,11 +661,13 @@ app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
                     totalUsers: usersList.length,
                     totalPatients: patientsList.length,
                     totalReports: allReports.length,
-                    totalFeedbacks: feedbacksList.length
+                    totalFeedbacks: feedbacksList.length,
+                    totalAppointments: appointmentsList.length
                 },
                 loginLogs: logsList,
                 reports: allReports,
-                feedbacks: feedbacksList
+                feedbacks: feedbacksList,
+                appointments: appointmentsList
             });
         }
 
@@ -675,11 +687,13 @@ app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
                 totalUsers: localStore.users.length,
                 totalPatients: localStore.patients.length,
                 totalReports: allReports.length,
-                totalFeedbacks: localStore.feedbacks.length
+                totalFeedbacks: localStore.feedbacks.length,
+                totalAppointments: localStore.appointments.length
             },
             loginLogs: localStore.loginLogs.slice(0, 200),
             reports: allReports,
-            feedbacks: localStore.feedbacks.slice(0, 200)
+            feedbacks: localStore.feedbacks.slice(0, 200),
+            appointments: localStore.appointments.slice(0, 200)
         });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -688,11 +702,8 @@ app.get('/api/doctor/overview', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/logs', requireDoctor, async (req, res) => {
     try {
-        if (isDbReady()) {
-            await LoginLogModel.deleteMany({});
-        } else {
-            localStore.loginLogs = [];
-        }
+        if (isDbReady()) await LoginLogModel.deleteMany({});
+        else localStore.loginLogs = [];
         return res.json({ message: 'Login logs cleared.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -701,11 +712,8 @@ app.delete('/api/doctor/logs', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/feedbacks', requireDoctor, async (req, res) => {
     try {
-        if (isDbReady()) {
-            await FeedbackModel.deleteMany({});
-        } else {
-            localStore.feedbacks = [];
-        }
+        if (isDbReady()) await FeedbackModel.deleteMany({});
+        else localStore.feedbacks = [];
         return res.json({ message: 'Feedbacks cleared.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
@@ -714,12 +722,19 @@ app.delete('/api/doctor/feedbacks', requireDoctor, async (req, res) => {
 
 app.delete('/api/doctor/reports/:id', requireDoctor, async (req, res) => {
     try {
-        if (isDbReady()) {
-            await PredictionModel.deleteOne({ id: req.params.id });
-        } else {
-            localStore.predictions = localStore.predictions.filter((r) => r.id !== req.params.id);
-        }
+        if (isDbReady()) await PredictionModel.deleteOne({ id: req.params.id });
+        else localStore.predictions = localStore.predictions.filter((r) => r.id !== req.params.id);
         return res.json({ message: 'Checkup record deleted.' });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+});
+
+app.delete('/api/doctor/appointments/:id', requireDoctor, async (req, res) => {
+    try {
+        if (isDbReady()) await AppointmentModel.deleteOne({ id: req.params.id });
+        else localStore.appointments = localStore.appointments.filter((a) => a.id !== req.params.id);
+        return res.json({ message: 'Appointment deleted.' });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
@@ -732,9 +747,7 @@ app.get('*', (req, res) => {
 async function startServer() {
     ensureLocalAdminSeeded();
     await connectMongoDB();
-    if (isDbReady()) {
-        await ensureAdminSeeded();
-    }
+    if (isDbReady()) await ensureAdminSeeded();
     app.listen(PORT, () => {
         console.log(`Server running on http://localhost:${PORT}`);
     });
